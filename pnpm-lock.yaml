@@ -411,7 +411,7 @@ importers:
         version: 1.0.3
       '@profullstack/footer':
         specifier: latest
-        version: 0.7.0(react@19.3.1)
+        version: 0.7.2(react@19.3.1)
       '@profullstack/live-translate':
         specifier: ^0.3.0
         version: 0.3.0
@@ -434,8 +434,8 @@ importers:
         specifier: ^0.5.0
         version: 0.5.0(@supabase/ssr@0.12.7(@supabase/supabase-js@2.118.0(@opentelemetry/api@1.10.0)))(next@16.4.3(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)
       '@profullstack/x402-gateway':
-        specifier: ^0.18.2
-        version: 0.18.2
+        specifier: ^0.20.0
+        version: 0.20.0
       '@serwist/next':
         specifier: ^9.5.13
         version: 9.5.13(next@16.4.3(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react@19.3.1)(typescript@5.9.3)
@@ -3055,8 +3055,8 @@ packages:
       react:
         optional: true
 
-  '@profullstack/footer@0.7.0':
-    resolution: {integrity: sha512-Xvisf7+VTTy7VsX7UTY0VijybHr+Cx3hxlnNT0ExOHq6i1sUxQ1yM1wjYQJumP86oan93vgBODR6DQ0uZKINoA==}
+  '@profullstack/footer@0.7.2':
+    resolution: {integrity: sha512-2Va4LEsVM7PJEGkiNaSn//Zbp3u/EP1jhJff0Q8WfhKZJieUxqXPZZGv0R3qQjy4qiFMNYQATuNXM4ZXNXsVpA==}
     engines: {node: '>=18'}
     hasBin: true
     peerDependencies:
@@ -3139,8 +3139,8 @@ packages:
       react:
         optional: true
 
-  '@profullstack/x402-gateway@0.18.2':
-    resolution: {integrity: sha512-PM0S2ADXPKPvPLLlWVbEqMq+EhKxiNxg1wp0jeGf9S5tz2ZGaNIFqun69cO5lJGZgfh03ST4UkJZGr8CmvCWyg==}
+  '@profullstack/x402-gateway@0.20.0':
+    resolution: {integrity: sha512-gdOAsrxwBw4REZJHSpFR8HnC5lmuqQJGDPV8SAqZX6CQTi4HY7ztwysGcd9dp70EDYugYcHERC5hIrFtAFi1dA==}
     engines: {node: '>=20.11'}
 
   '@radix-ui/react-compose-refs@1.0.0':
@@ -12620,7 +12620,7 @@ snapshots:
     optionalDependencies:
       react: 19.3.1
 
-  '@profullstack/footer@0.7.0(react@19.3.1)':
+  '@profullstack/footer@0.7.2(react@19.3.1)':
     optionalDependencies:
       react: 19.3.1
 
@@ -12663,7 +12663,7 @@ snapshots:
       next: 16.4.3(@opentelemetry/api@1.10.0)(@types/node@24.19.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
 
-  '@profullstack/x402-gateway@0.18.2':
+  '@profullstack/x402-gateway@0.20.0':
     dependencies:
       '@profullstack/keys': 0.1.0
 

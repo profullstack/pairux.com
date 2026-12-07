@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { errorResponse, handleApiError, successResponse } from '@/lib/api';
 import { AccountAgents } from '@/lib/account-agents';
-import { BroadcastError, endBroadcast, heartbeatBroadcast } from '@/lib/agent-broadcast';
+import {
+  BroadcastError,
+  endBroadcast,
+  heartbeatBroadcast,
+  stopBroadcastRestream,
+} from '@/lib/agent-broadcast';
 import { serviceClient } from '@/lib/supabase/service';
 
 export const runtime = 'nodejs';
@@ -33,9 +38,7 @@ export async function DELETE(request: Request, { params }: RouteParams) {
     if (!agent) return errorResponse('Send Authorization: Bearer <pux_ag_ agent key>.', 401);
     const sessionId = idSchema.parse((await params).sessionId);
     const result = await endBroadcast(serviceClient(), agent, sessionId);
-    void import('@/lib/channel-restream').then(({ stopChannelRestream }) =>
-      stopChannelRestream(sessionId)
-    );
+    stopBroadcastRestream(sessionId);
     return successResponse(result);
   } catch (error) {
     if (error instanceof BroadcastError) return errorResponse(error.message, error.status);

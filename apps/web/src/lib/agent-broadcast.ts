@@ -16,6 +16,10 @@
  * client would hit is checked here: the channel must be one the owner may go
  * live on (can_use_resource), and only the agent that started a broadcast may
  * ping or end it.
+ *
+ * A person can do the same through MCP (lib/broadcast/mcp.ts): their OAuth
+ * token stands in for an agent key via userBroadcaster(), whose `user:<id>`
+ * marker can never equal an agent's uuid or another person's marker.
  */
 import { z } from 'zod';
 import { AccessToken, TrackSource } from 'livekit-server-sdk';
@@ -63,6 +67,34 @@ export interface Broadcast {
   channelUrl: string;
 }
 
+/** Marker stored as settings.broadcast.agentId for a broadcast a person started over MCP. */
+export const USER_BROADCASTER_PREFIX = 'user:';
+
+/**
+ * A person going live on their own account (MCP go_live): the same rules as
+ * an agent whose owner is that person, but its own ownership marker, so it can
+ * only ping or end broadcasts it started itself.
+ */
+export function userBroadcaster(userId: string): BroadcastAgent {
+  return { id: `${USER_BROADCASTER_PREFIX}${userId}`, name: 'MCP', ownerUserId: userId };
+}
+
+export interface LivekitConfig {
+  apiKey: string;
+  apiSecret: string;
+  url: string;
+}
+
+/** The LiveKit server this deploy publishes into, or null when it is not configured. */
+export function livekitConfig(
+  env: Partial<Record<string, string | undefined>> = process.env
+): LivekitConfig | null {
+  const apiKey = env.LIVEKIT_API_KEY;
+  const apiSecret = env.LIVEKIT_API_SECRET;
+  const url = env.NEXT_PUBLIC_LIVEKIT_URL;
+  return apiKey && apiSecret && url ? { apiKey, apiSecret, url } : null;
+}
+
 export const roomNameOf = (sessionId: string): string => `session-${sessionId}`;
 
 /**
@@ -99,7 +131,7 @@ export async function publisherToken(input: {
   return token.toJwt();
 }
 
-interface ChannelRow {
+export interface ChannelRow {
   id: string;
   handle: string;
   name: string;
@@ -123,7 +155,7 @@ async function channelFor(db: Db, agent: BroadcastAgent, handle: string): Promis
     p_user: agent.ownerUserId,
   });
   if (allowed !== true) {
-    throw new BroadcastError(`This agent's owner may not go live on @${channel.handle}`, 403);
+    throw new BroadcastError(`Not allowed to go live on @${channel.handle}`, 403);
   }
   return channel;
 }
@@ -133,7 +165,7 @@ export async function startBroadcast(
   db: Db,
   agent: BroadcastAgent,
   input: StartBroadcast,
-  livekit: { apiKey: string; apiSecret: string; url: string }
+  livekit: LivekitConfig
 ): Promise<{ broadcast: Broadcast; channel: ChannelRow; subject: string }> {
   const channel = await channelFor(db, agent, input.channel);
   const plan = await resolveUserPlan(db, agent.ownerUserId);
@@ -195,6 +227,91 @@ export async function startBroadcast(
   };
 }
 
+/**
+ * The follow-ups a person's go-live gets: subscribers hear about it and the
+ * channel's restream destinations pick it up. Fire and forget.
+ */
+export function announceBroadcast(
+  ownerUserId: string,
+  started: { broadcast: Broadcast; channel: ChannelRow; subject: string }
+): void {
+  const { broadcast, channel, subject } = started;
+  void import('@/lib/notify-live').then(({ notifyGoLive }) =>
+    notifyGoLive({
+      creator_id: ownerUserId,
+      subject,
+      join_code: broadcast.joinCode,
+      channel_id: channel.id,
+      channel_handle: channel.handle,
+      channel_name: channel.name,
+    })
+  );
+  void import('@/lib/channel-restream').then(({ startChannelRestream }) =>
+    startChannelRestream(broadcast.sessionId, channel.id)
+  );
+}
+
+/** Stops the channel's restreams once a broadcast has ended. Fire and forget. */
+export function stopBroadcastRestream(sessionId: string): void {
+  void import('@/lib/channel-restream').then(({ stopChannelRestream }) =>
+    stopChannelRestream(sessionId)
+  );
+}
+
+export interface BroadcastChannel {
+  handle: string;
+  name: string;
+  url: string;
+}
+
+/**
+ * The channels this user may go live on: the same can_use_resource rule
+ * startBroadcast applies (own channels, plus their teams' and orgs'), own
+ * channels first. Candidates come from the user's memberships; every one is
+ * then checked with can_use_resource itself.
+ */
+export async function listBroadcastChannels(db: Db, userId: string): Promise<BroadcastChannel[]> {
+  const [{ data: orgRows }, { data: teamRows }] = await Promise.all([
+    (db as any).from('org_members').select('org_id').eq('user_id', userId),
+    (db as any).from('team_members').select('team_id').eq('user_id', userId),
+  ]);
+  const uuid = /^[0-9a-f-]{36}$/i;
+  const ids = (rows: unknown, key: string): string[] =>
+    (Array.isArray(rows) ? rows : [])
+      .map((row: Record<string, unknown>) => row[key])
+      .filter((id): id is string => typeof id === 'string' && uuid.test(id));
+  const orgIds = ids(orgRows, 'org_id');
+  const teamIds = ids(teamRows, 'team_id');
+  const filters = [`owner_id.eq.${userId}`];
+  if (orgIds.length) filters.push(`org_id.in.(${orgIds.join(',')})`);
+  if (teamIds.length) filters.push(`team_id.in.(${teamIds.join(',')})`);
+  const { data } = await (db as any)
+    .from('channels')
+    .select('id, handle, name, owner_id, org_id, team_id, created_at')
+    .or(filters.join(','))
+    .order('created_at', { ascending: true });
+  const candidates = (Array.isArray(data) ? data : []) as (ChannelRow & { created_at: string })[];
+  const allowed = await Promise.all(
+    candidates.map(async (channel) => {
+      const { data: ok } = await (db.rpc as any)('can_use_resource', {
+        p_owner: channel.owner_id,
+        p_org: channel.org_id,
+        p_team: channel.team_id,
+        p_user: userId,
+      });
+      return ok === true;
+    })
+  );
+  return candidates
+    .filter((_, i) => allowed[i])
+    .sort((a, b) => Number(b.owner_id === userId) - Number(a.owner_id === userId))
+    .map((channel) => ({
+      handle: channel.handle,
+      name: channel.name,
+      url: `${SITE_URL}/@${channel.handle}`,
+    }));
+}
+
 /** A broadcast this agent started and has not ended, or a 404. */
 async function ownBroadcast(
   db: Db,
@@ -203,10 +320,16 @@ async function ownBroadcast(
 ): Promise<{ id: string; status: string }> {
   const { data } = await (db as any)
     .from('sessions')
-    .select('id, status, settings')
+    .select('id, status, settings, host_user_id')
     .eq('id', sessionId)
     .maybeSingle();
-  if (!data || data.settings?.broadcast?.agentId !== agent.id) {
+  // Both the marker and the host must match: an agent's broadcast is not its
+  // owner's to end over MCP, nor one person's another person's.
+  if (
+    !data ||
+    data.settings?.broadcast?.agentId !== agent.id ||
+    data.host_user_id !== agent.ownerUserId
+  ) {
     throw new BroadcastError('No broadcast of yours by that id', 404);
   }
   return { id: String(data.id), status: String(data.status) };

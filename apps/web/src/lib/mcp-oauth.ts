@@ -241,7 +241,9 @@ export async function registerClient(admin: SupabaseClient, body: Record<string,
   if (error) throw new OAuthError('server_error', 'Could not register the client', 500);
   // RFC 7591 metadata is omitted when unset, never null: mcp-remote (and other
   // zod-validating clients) reject `"logo_uri": null` and drop the connection.
-  const metadata = Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null && v !== ''));
+  const metadata = Object.fromEntries(
+    Object.entries(row).filter(([, v]) => v !== null && v !== '')
+  );
   return {
     ...metadata,
     client_id_issued_at: Math.floor(Date.now() / 1000),

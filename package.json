@@ -183,7 +183,9 @@
       "source-map-js@1": "^1.2.2",
       "ws@6": "^6.2.4",
       "ws@7": "^7.5.11",
-      "ws@8": "^8.21.0"
+      "ws@8": "^8.21.0",
+      "cross-spawn@6": "^6.0.10",
+      "cross-spawn@7": "^7.1.2"
     },
     "patchedDependencies": {
       "@expo/cli@0.22.28": "patches/@expo__cli@0.22.28.patch",

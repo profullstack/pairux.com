@@ -1,6 +1,12 @@
 import { errorResponse, handleApiError, successResponse } from '@/lib/api';
 import { AccountAgents } from '@/lib/account-agents';
-import { BroadcastError, startBroadcast, startBroadcastSchema } from '@/lib/agent-broadcast';
+import {
+  BroadcastError,
+  announceBroadcast,
+  livekitConfig,
+  startBroadcast,
+  startBroadcastSchema,
+} from '@/lib/agent-broadcast';
 import { serviceClient } from '@/lib/supabase/service';
 import { getIceServers } from '@/lib/ice-servers';
 import { FixedWindowRateLimiter } from '@/lib/rate-limit';
@@ -26,36 +32,14 @@ export async function POST(request: Request) {
         429
       );
     }
-    const apiKey = process.env.LIVEKIT_API_KEY;
-    const apiSecret = process.env.LIVEKIT_API_SECRET;
-    const url = process.env.NEXT_PUBLIC_LIVEKIT_URL;
-    if (!apiKey || !apiSecret || !url) return errorResponse('LiveKit not configured', 503);
+    const livekit = livekitConfig();
+    if (!livekit) return errorResponse('LiveKit not configured', 503);
 
     const input = startBroadcastSchema.parse(await request.json().catch(() => ({})));
-    const db = serviceClient();
-    const { broadcast, channel, subject } = await startBroadcast(db, agent, input, {
-      apiKey,
-      apiSecret,
-      url,
-    });
+    const started = await startBroadcast(serviceClient(), agent, input, livekit);
+    announceBroadcast(agent.ownerUserId, started);
 
-    // The same follow-ups a person's go-live gets: subscribers hear about it
-    // and the channel's restream destinations pick it up.
-    void import('@/lib/notify-live').then(({ notifyGoLive }) =>
-      notifyGoLive({
-        creator_id: agent.ownerUserId,
-        subject,
-        join_code: broadcast.joinCode,
-        channel_id: channel.id,
-        channel_handle: channel.handle,
-        channel_name: channel.name,
-      })
-    );
-    void import('@/lib/channel-restream').then(({ startChannelRestream }) =>
-      startChannelRestream(broadcast.sessionId, channel.id)
-    );
-
-    return successResponse({ ...broadcast, iceServers: await getIceServers() }, 201);
+    return successResponse({ ...started.broadcast, iceServers: await getIceServers() }, 201);
   } catch (error) {
     if (error instanceof BroadcastError) return errorResponse(error.message, error.status);
     return handleApiError(error);

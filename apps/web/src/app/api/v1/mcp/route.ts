@@ -15,6 +15,12 @@ import {
   EventToolError,
   callEventTool,
 } from '@/lib/live-events/mcp';
+import {
+  BROADCAST_TOOLS,
+  BROADCAST_TOOL_NAMES,
+  BroadcastToolError,
+  callBroadcastTool,
+} from '@/lib/broadcast/mcp';
 import { requestUser } from '@/lib/request-user';
 import { ACCESS_PREFIX, oauthDb, resolveAccessToken, resourceMetadataUrl } from '@/lib/mcp-oauth';
 import { FixedWindowRateLimiter } from '@/lib/rate-limit';
@@ -51,9 +57,9 @@ async function handle(message: JsonRpcRequest, userId: string): Promise<object |
       return reply(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'pairux', title: 'PairUX', version: '1.3.0' },
+        serverInfo: { name: 'pairux', title: 'PairUX', version: '1.4.0' },
         instructions:
-          'PairUX: list your meeting copilots, read their notes and follow-ups, and ask a live copilot about the meeting in progress. Edit your recordings: list_recordings, then edit_recording to keep only the parts you want (e.g. "12:30-17:30") with fades and intro/outro title cards; poll get_recording until the edit is ready. get_my_room returns your permanent room link (pairux.com/m/<slug>).',
+          'PairUX: list your meeting copilots, read their notes and follow-ups, and ask a live copilot about the meeting in progress. Edit your recordings: list_recordings, then edit_recording to keep only the parts you want (e.g. "12:30-17:30") with fades and intro/outro title cards; poll get_recording until the edit is ready. get_my_room returns your permanent room link (pairux.com/m/<slug>). Go live: list_channels, then go_live returns a LiveKit url + publish token; send live_heartbeat while on air and end_live when done.',
       });
     case 'ping':
       return reply(id, {});
@@ -61,7 +67,13 @@ async function handle(message: JsonRpcRequest, userId: string): Promise<object |
       // resultType + ttlMs + cacheScope: Claude Code's client (revision
       // 2026-07-28) rejects a list without them ("tools fetch failed").
       return reply(id, {
-        tools: [...MCP_TOOLS, ...RECORDING_TOOLS, ...ROOM_TOOLS, ...EVENT_TOOLS],
+        tools: [
+          ...MCP_TOOLS,
+          ...RECORDING_TOOLS,
+          ...ROOM_TOOLS,
+          ...EVENT_TOOLS,
+          ...BROADCAST_TOOLS,
+        ],
         resultType: 'complete',
         ttlMs: 300_000,
         cacheScope: 'private',
@@ -72,6 +84,21 @@ async function handle(message: JsonRpcRequest, userId: string): Promise<object |
         params.arguments && typeof params.arguments === 'object'
           ? (params.arguments as Record<string, unknown>)
           : {};
+      // Going live needs no copilot either.
+      if (BROADCAST_TOOL_NAMES.has(name)) {
+        try {
+          const result = await callBroadcastTool(userId, name, args);
+          return reply(id, {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+            structuredContent: result,
+          });
+        } catch (error) {
+          if (error instanceof BroadcastToolError)
+            return reply(id, { content: [{ type: 'text', text: error.message }], isError: true });
+          console.error('[mcp] broadcast tool failed:', error);
+          return failure(id, -32603, 'The tool failed.');
+        }
+      }
       // Live event tools need no copilot either.
       if (EVENT_TOOL_NAMES.has(name)) {
         try {

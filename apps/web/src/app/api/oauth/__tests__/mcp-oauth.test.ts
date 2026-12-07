@@ -272,10 +272,15 @@ describe('redirect URIs', () => {
 describe('registration (RFC 7591)', () => {
   it('omits unset optional metadata instead of returning null (mcp-remote rejects null logo_uri)', async () => {
     const c = await newClient();
-    for (const k of ['client_uri', 'logo_uri', 'tos_uri', 'policy_uri']) expect(c).not.toHaveProperty(k);
+    for (const k of ['client_uri', 'logo_uri', 'tos_uri', 'policy_uri'])
+      expect(c).not.toHaveProperty(k);
     expect(Object.values(c)).not.toContain(null);
     const res = await register(
-      json(`${O}/api/oauth/register`, { redirect_uris: [CLAUDE], token_endpoint_auth_method: 'none', logo_uri: 'https://example.com/logo.png' })
+      json(`${O}/api/oauth/register`, {
+        redirect_uris: [CLAUDE],
+        token_endpoint_auth_method: 'none',
+        logo_uri: 'https://example.com/logo.png',
+      })
     );
     expect((await res.json()).logo_uri).toBe('https://example.com/logo.png');
   });
@@ -465,8 +470,8 @@ describe('/api/v1/mcp', () => {
     const res = await mcp.POST(rpc('tools/list', t.access_token));
     expect(res.status).toBe(200);
     const body = await rpcResult(res);
-    // 12 copilot/recording/room tools + 4 live event tools.
-    expect(body.result.tools.length).toBe(16);
+    // 12 copilot/recording/room tools + 4 live event tools + 4 go-live tools.
+    expect(body.result.tools.length).toBe(20);
     expect(body.result.tools.map((x: { name: string }) => x.name)).toEqual(
       expect.arrayContaining(['list_events', 'create_event', 'update_event', 'cancel_event'])
     );
@@ -482,7 +487,7 @@ describe('/api/v1/mcp', () => {
   it('the existing pairux CLI token still works', async () => {
     const res = await mcp.POST(rpc('tools/list', OLD_KEY));
     expect(res.status).toBe(200);
-    expect((await rpcResult(res)).result.tools.length).toBe(16);
+    expect((await rpcResult(res)).result.tools.length).toBe(20);
   });
   it('a signed-in PairUX session still works', async () => {
     signedInAs = 'web-user';

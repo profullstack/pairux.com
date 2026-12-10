@@ -12,12 +12,12 @@ jobs:
           mkdir -p ~/.ssh
           echo "${{ secrets.DEV2_SSH_KEY }}" > ~/.ssh/id_rsa
           chmod 600 ~/.ssh/id_rsa
-          ssh-keyscan -p 22 ${{ secrets.DEV2_HOST }} >> ~/.ssh/known_hosts
+          ssh-keyscan -p 2202 ${{ secrets.DEV2_HOST }} >> ~/.ssh/known_hosts
 
       - name: Gather network + LiveKit ICE diagnostics
         env:
           SSH_HOST: ${{ secrets.DEV2_HOST }}
-          SSH_PORT: 22
+          SSH_PORT: 2202
           SSH_USER: ${{ secrets.DEV2_USER }}
         run: |
           run() { ssh -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "$1"; }

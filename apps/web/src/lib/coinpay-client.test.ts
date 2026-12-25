@@ -7,6 +7,7 @@ import {
   createPaypalPayment,
   FALLBACK_CHAINS,
   markChainRefused,
+  METHOD_LABELS,
   methodsFor,
   normalizeMethod,
   paymentMetadata,
@@ -67,6 +68,29 @@ describe('coinpay client', () => {
     // Listed by CoinPay, refused at create.
     expect(FALLBACK_CHAINS).not.toContain('USDC_BASE');
     expect(FALLBACK_CHAINS).not.toContain('USDT_TRON');
+  });
+
+  it('offers Nano (XNO) only when CoinPay reports it active for the business', async () => {
+    expect(normalizeMethod('nano')).toBe('NANO');
+    expect(METHOD_LABELS.NANO).toBe('Nano (XNO)');
+    // Not in the fallback: the business may hold no Nano wallet yet.
+    expect(FALLBACK_CHAINS).not.toContain('NANO');
+    const withNano = vi.fn(async () =>
+      json({
+        coins: [
+          { symbol: 'NANO', is_active: true },
+          { symbol: 'BTC', is_active: true },
+        ],
+      })
+    );
+    expect(await availableChains(cfg, withNano as unknown as typeof fetch, 1000)).toEqual([
+      'BTC',
+      'NANO',
+    ]);
+    resetCoinpayCaches();
+    const down = (async () => json({}, 502)) as unknown as typeof fetch;
+    expect(await availableChains(cfg, down)).not.toContain('NANO');
+    resetCoinpayCaches();
   });
 
   it('offers what CoinPay reports active, PayPal second, and falls back when it cannot answer', async () => {

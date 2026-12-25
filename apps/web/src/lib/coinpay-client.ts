@@ -54,6 +54,7 @@ export const CHECKOUT_CHAINS = [
   'XRP',
   'ADA',
   'BNB',
+  'NANO',
 ] as const;
 export type CheckoutChain = (typeof CHECKOUT_CHAINS)[number];
 
@@ -64,9 +65,16 @@ export type CheckoutChain = (typeof CHECKOUT_CHAINS)[number];
  */
 const NOT_OFFERED: ReadonlySet<CheckoutChain> = new Set(['USDT_TRON', 'USDC_BASE']);
 
+/**
+ * Offered only when CoinPay reports them active for the business, never from
+ * the fallback: NANO (Nano, XNO) payments are new in CoinPay (2026-12), so the
+ * business may not hold a Nano wallet yet.
+ */
+const ONLY_WHEN_REPORTED: ReadonlySet<CheckoutChain> = new Set(['NANO']);
+
 /** Offered when CoinPay cannot be asked: the coins the business was last seen to accept. */
 export const FALLBACK_CHAINS: readonly CheckoutChain[] = CHECKOUT_CHAINS.filter(
-  (c) => !NOT_OFFERED.has(c)
+  (c) => !NOT_OFFERED.has(c) && !ONLY_WHEN_REPORTED.has(c)
 );
 export const DEFAULT_CHAIN: CheckoutChain = 'USDC_POL';
 
@@ -94,6 +102,7 @@ export const METHOD_LABELS: Record<CheckoutMethod, string> = {
   XRP: 'XRP',
   ADA: 'Cardano (ADA)',
   BNB: 'BNB',
+  NANO: 'Nano (XNO)',
 };
 
 /** A scalar from untrusted JSON as text; objects and arrays read as ''. */

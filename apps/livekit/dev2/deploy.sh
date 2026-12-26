@@ -10,6 +10,12 @@ set -euo pipefail
 ROOT=/home/anthony/www/sfu.pairux.com
 cd "$ROOT"
 
+if [ -f landing/index.html.new ]; then
+  sudo install -m 0644 landing/index.html.new /var/www/pairux-sfu/index.html
+  rm landing/index.html.new
+  echo "SFU landing page updated"
+fi
+
 if [ -f docker-compose.yml.new ]; then
   docker compose -f docker-compose.yml.new config -q
   if cmp -s docker-compose.yml.new docker-compose.yml; then

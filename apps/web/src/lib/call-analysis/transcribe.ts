@@ -1,98 +1,73 @@
 /**
- * Speech to text for call analysis: OpenAI gpt-4o-transcribe-diarize, which
- * labels who is speaking. If a piece fails in diarized mode it is retried with
- * whisper-1 (no speaker labels) so one bad piece does not lose the report.
- *
- * Speaker labels come from the model per request. Each piece is transcribed
- * separately, so on calls longer than one piece (20 minutes) the same person
- * can carry different labels in different pieces; labels are prefixed with the
- * piece number in that case so they are never merged by mistake.
+ * Speech to text for call analysis: the self-hosted Whisper server the copilot
+ * already uses (COPILOT_STT_URL). Whisper does not tell speakers apart, so
+ * segments carry no speaker label.
  */
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
+import { endpoint } from '@/lib/copilot/providers';
 import type { TranscriptSegment } from './metrics';
 
-const ENDPOINT = 'https://api.openai.com/v1/audio/transcriptions';
+/** A 20 minute piece takes a CPU server several minutes. */
+const PIECE_TIMEOUT_MS = 20 * 60_000;
 
-interface DiarizedSegment {
-  speaker?: string;
-  text?: string;
-  start?: number;
-  end?: number;
+interface Options {
+  url?: string | null;
+  model?: string;
+  fetchImpl?: typeof fetch;
 }
 
-async function post(form: FormData, apiKey: string, fetchImpl: typeof fetch): Promise<unknown> {
-  const res = await fetchImpl(ENDPOINT, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}` },
-    body: form,
-  });
-  const body: unknown = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const message =
-      (body as { error?: { message?: string } }).error?.message ?? `HTTP ${String(res.status)}`;
-    throw new Error(`Transcription failed: ${message}`);
-  }
-  return body;
-}
-
-async function filePart(path: string): Promise<File> {
-  return new File([await readFile(path)], basename(path), { type: 'audio/ogg' });
-}
+/** The speech server could not answer: the recording is fine, so try later. */
+export class TranscriptionUnavailableError extends Error {}
 
 export async function transcribePiece(
   path: string,
   offsetMs: number,
-  label: (speaker: string) => string,
-  opts: { apiKey: string; fetchImpl?: typeof fetch }
+  opts: Options = {}
 ): Promise<TranscriptSegment[]> {
-  const fetchImpl = opts.fetchImpl ?? fetch;
+  const url = opts.url ?? endpoint(process.env.COPILOT_STT_URL, 'http://127.0.0.1:8178/v1');
+  if (!url) throw new TranscriptionUnavailableError('Speech to text is turned off on this server');
+  const form = new FormData();
+  form.set('file', new File([await readFile(path)], basename(path), { type: 'audio/ogg' }));
+  form.set('model', opts.model ?? process.env.COPILOT_STT_MODEL ?? 'Systran/faster-whisper-small');
+  form.set('response_format', 'verbose_json');
+  form.append('timestamp_granularities[]', 'segment');
+  const key = process.env.COPILOT_STT_KEY;
+  let res: Response;
   try {
-    const form = new FormData();
-    form.set('file', await filePart(path));
-    form.set('model', 'gpt-4o-transcribe-diarize');
-    form.set('response_format', 'diarized_json');
-    form.set('chunking_strategy', 'auto');
-    const body = (await post(form, opts.apiKey, fetchImpl)) as { segments?: DiarizedSegment[] };
-    return (body.segments ?? [])
-      .filter((s) => typeof s.text === 'string' && s.text.trim())
-      .map((s) => ({
-        startMs: offsetMs + Math.round((s.start ?? 0) * 1000),
-        endMs: offsetMs + Math.round((s.end ?? s.start ?? 0) * 1000),
-        speaker: s.speaker ? label(s.speaker) : null,
-        text: (s.text ?? '').trim(),
-      }));
-  } catch (diarizeError) {
-    console.error('[call-analysis] diarized transcription failed, using whisper-1:', diarizeError);
-    const form = new FormData();
-    form.set('file', await filePart(path));
-    form.set('model', 'whisper-1');
-    form.set('response_format', 'verbose_json');
-    const body = (await post(form, opts.apiKey, fetchImpl)) as {
-      segments?: { start?: number; end?: number; text?: string }[];
-    };
-    return (body.segments ?? [])
-      .filter((s) => typeof s.text === 'string' && s.text.trim())
-      .map((s) => ({
-        startMs: offsetMs + Math.round((s.start ?? 0) * 1000),
-        endMs: offsetMs + Math.round((s.end ?? s.start ?? 0) * 1000),
-        speaker: null,
-        text: (s.text ?? '').trim(),
-      }));
+    res = await (opts.fetchImpl ?? fetch)(`${url}/audio/transcriptions`, {
+      method: 'POST',
+      headers: key ? { Authorization: `Bearer ${key}` } : {},
+      body: form,
+      signal: AbortSignal.timeout(PIECE_TIMEOUT_MS),
+    });
+  } catch (error) {
+    throw new TranscriptionUnavailableError(`Transcription failed: ${String(error)}`);
   }
+  if (!res.ok) {
+    const detail = (await res.text().catch(() => '')).slice(0, 200);
+    const message = `Transcription failed: HTTP ${String(res.status)} ${detail}`.trim();
+    throw res.status >= 500 ? new TranscriptionUnavailableError(message) : new Error(message);
+  }
+  const body = (await res.json()) as {
+    segments?: { start?: number; end?: number; text?: string; no_speech_prob?: number }[];
+  };
+  return (body.segments ?? [])
+    .filter((s) => s.text?.trim() && (s.no_speech_prob ?? 0) < 0.6)
+    .map((s) => ({
+      startMs: offsetMs + Math.round((s.start ?? 0) * 1000),
+      endMs: offsetMs + Math.round((s.end ?? s.start ?? 0) * 1000),
+      speaker: null,
+      text: (s.text ?? '').trim(),
+    }));
 }
 
 export async function transcribeAll(
   pieces: { path: string; offsetMs: number }[],
-  opts: { apiKey: string; fetchImpl?: typeof fetch }
+  opts: Options = {}
 ): Promise<TranscriptSegment[]> {
   const out: TranscriptSegment[] = [];
-  for (const [i, piece] of pieces.entries()) {
-    const label =
-      pieces.length > 1
-        ? (speaker: string) => `${speaker} (part ${String(i + 1)})`
-        : (speaker: string) => speaker;
-    out.push(...(await transcribePiece(piece.path, piece.offsetMs, label, opts)));
-  }
+  for (const piece of pieces)
+    out.push(...(await transcribePiece(piece.path, piece.offsetMs, opts)));
   return out;
 }

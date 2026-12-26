@@ -1,11 +1,11 @@
 import { LiveVoice, RoomTranslators } from '@profullstack/live-translate';
-import { ClaudeTranslator } from './translator';
+import { C0mputeTranslator } from './translator';
 import { SupabaseTranslationMeter } from './meter';
 
 export interface TranslationRuntime {
   rooms: RoomTranslators;
   voice: LiveVoice;
-  translator: ClaudeTranslator;
+  translator: C0mputeTranslator;
   meter: SupabaseTranslationMeter;
 }
 
@@ -34,7 +34,7 @@ export function translationRuntime(): TranslationRuntime | null {
       userDailyAudioSeconds: 172_800,
       userDailyChars: 400_000,
     });
-    const translator = new ClaudeTranslator();
+    const translator = new C0mputeTranslator();
     store[KEY] = {
       meter,
       voice,

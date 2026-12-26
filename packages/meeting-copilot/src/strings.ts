@@ -18,13 +18,13 @@ export const COPILOT_STRINGS_EN = {
   listensFor: 'Listens for',
   mode: 'Models',
   modes: {
-    auto: 'Free models, paid cloud as fallback',
+    auto: 'Self-hosted models, c0mpute network as fallback',
     free: 'Free self-hosted models only',
     byok: 'My own API keys',
-    cloud: 'Best quality cloud (pay as you go)',
+    cloud: 'c0mpute network first (larger models)',
   },
   pricingNote:
-    'Free models run on our servers at no cost. Cloud models are pay as you go at provider cost + 10%, or free with your own keys.',
+    'AI costs you nothing extra here: it runs on our own servers and on the c0mpute network, or on your own keys if you add them.',
   settings: 'Keys and credit',
   start: 'Start copilot',
   stop: 'Stop and write follow-ups',

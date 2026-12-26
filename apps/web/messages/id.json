@@ -2399,12 +2399,12 @@
     "listensFor": "Memperhatikan",
     "mode": "Model",
     "modes": {
-      "auto": "Model gratis, cloud berbayar sebagai cadangan",
+      "auto": "Model yang di-host sendiri, jaringan c0mpute sebagai cadangan",
       "free": "Hanya model gratis yang di-host sendiri",
       "byok": "Kunci API saya sendiri",
-      "cloud": "Cloud kualitas terbaik (bayar sesuai pemakaian)"
+      "cloud": "Jaringan c0mpute lebih dulu (model lebih besar)"
     },
-    "pricingNote": "Model gratis berjalan di server kami tanpa biaya. Model cloud dibayar sesuai pemakaian dengan biaya penyedia + 10%, atau gratis dengan kunci Anda sendiri.",
+    "pricingNote": "AI tidak dikenai biaya tambahan di sini: berjalan di server kami sendiri dan di jaringan c0mpute, atau dengan kunci Anda sendiri jika ditambahkan.",
     "settings": "Kunci dan saldo",
     "start": "Mulai kopilot",
     "stop": "Hentikan dan tulis tindak lanjut",
@@ -2544,7 +2544,7 @@
     "saveKey": "Simpan",
     "removeKey": "Hapus",
     "walletTitle": "Saldo bayar sesuai pemakaian: {balance}",
-    "walletIntro": "Hanya dipakai saat model cloud berjalan dengan kunci kami: biaya penyedia + 10%. Model gratis dan kunci Anda sendiri tidak dikenai biaya.",
+    "walletIntro": "Copilot tidak lagi mengenakan biaya untuk AI. Ini kredit dan pemakaian Anda sebelumnya.",
     "addCredit": "Tambah {amount}",
     "usageWhen": "Kapan",
     "usageWhat": "Apa",

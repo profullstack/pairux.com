@@ -2399,12 +2399,12 @@
     "listensFor": "Presta attenzione a",
     "mode": "Modelli",
     "modes": {
-      "auto": "Modelli gratuiti, cloud a pagamento come riserva",
+      "auto": "Modelli self-hosted, rete c0mpute come riserva",
       "free": "Solo modelli gratuiti self-hosted",
       "byok": "Le mie chiavi API",
-      "cloud": "Cloud di qualità migliore (a consumo)"
+      "cloud": "Prima la rete c0mpute (modelli più grandi)"
     },
-    "pricingNote": "I modelli gratuiti girano sui nostri server senza costi. I modelli cloud sono a consumo al costo del fornitore + 10%, oppure gratuiti con le tue chiavi.",
+    "pricingNote": "Qui l'IA non ha costi aggiuntivi: gira sui nostri server e sulla rete c0mpute, oppure con le tue chiavi se le aggiungi.",
     "settings": "Chiavi e credito",
     "start": "Avvia il copilota",
     "stop": "Ferma e scrivi i follow-up",
@@ -2544,7 +2544,7 @@
     "saveKey": "Salva",
     "removeKey": "Rimuovi",
     "walletTitle": "Credito a consumo: {balance}",
-    "walletIntro": "Usato solo quando un modello cloud gira con le nostre chiavi: costo del fornitore + 10%. I modelli gratuiti e le tue chiavi non costano nulla.",
+    "walletIntro": "Il copilota non addebita più nulla per l'IA. Questi sono il tuo credito e il tuo utilizzo precedenti.",
     "addCredit": "Aggiungi {amount}",
     "usageWhen": "Quando",
     "usageWhat": "Cosa",

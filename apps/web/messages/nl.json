@@ -2399,12 +2399,12 @@
     "listensFor": "Let op",
     "mode": "Modellen",
     "modes": {
-      "auto": "Gratis modellen, betaalde cloud als terugval",
+      "auto": "Zelfgehoste modellen, c0mpute-netwerk als terugval",
       "free": "Alleen gratis zelfgehoste modellen",
       "byok": "Mijn eigen API-sleutels",
-      "cloud": "Cloud met de beste kwaliteit (betalen naar gebruik)"
+      "cloud": "Eerst het c0mpute-netwerk (grotere modellen)"
     },
-    "pricingNote": "Gratis modellen draaien kosteloos op onze servers. Cloudmodellen betaal je naar gebruik tegen de kosten van de provider + 10%, of gratis met je eigen sleutels.",
+    "pricingNote": "AI kost hier niets extra: het draait op onze eigen servers en op het c0mpute-netwerk, of op je eigen sleutels als je die toevoegt.",
     "settings": "Sleutels en tegoed",
     "start": "Copilot starten",
     "stop": "Stoppen en follow-ups schrijven",
@@ -2544,7 +2544,7 @@
     "saveKey": "Opslaan",
     "removeKey": "Verwijderen",
     "walletTitle": "Tegoed voor betalen naar gebruik: {balance}",
-    "walletIntro": "Alleen gebruikt als een cloudmodel op onze sleutels draait: kosten van de provider + 10%. Gratis modellen en je eigen sleutels kosten niets.",
+    "walletIntro": "De copilot rekent niets meer voor AI. Dit zijn je eerdere tegoed en gebruik.",
     "addCredit": "{amount} toevoegen",
     "usageWhen": "Wanneer",
     "usageWhat": "Wat",

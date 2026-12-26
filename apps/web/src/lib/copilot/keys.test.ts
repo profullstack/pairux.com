@@ -242,15 +242,15 @@ describe('copilot own keys, sealed to the owner', () => {
   });
 
   it('locked own keys never fall through to our paid provider', () => {
-    process.env.ANTHROPIC_API_KEY = 'ours';
-    const llm = new CopilotLlm({} as CopilotAccounts);
+    process.env.C0MPUTE_API_KEY = 'ours';
+    const llm = new CopilotLlm();
     const ctx = { userId: USER, sessionId: SESSION, keys: {}, admin: false };
-    expect(llm.steps({ ...ctx, mode: 'cloud' }).some((s) => s.kind === 'ours')).toBe(true);
+    expect(llm.steps({ ...ctx, mode: 'cloud' }).some((s) => s.kind === 'c0mpute')).toBe(true);
     expect(
-      llm.steps({ ...ctx, mode: 'cloud', keysLocked: true }).some((s) => s.kind === 'ours')
+      llm.steps({ ...ctx, mode: 'cloud', keysLocked: true }).some((s) => s.kind === 'c0mpute')
     ).toBe(false);
     expect(
-      llm.steps({ ...ctx, mode: 'auto', keysLocked: true }).some((s) => s.kind === 'ours')
+      llm.steps({ ...ctx, mode: 'auto', keysLocked: true }).some((s) => s.kind === 'c0mpute')
     ).toBe(false);
   });
 });

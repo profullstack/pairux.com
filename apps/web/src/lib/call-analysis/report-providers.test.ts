@@ -1,153 +1,94 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  ReportQuotaError,
-  reportProviders,
-  strictJsonSchema,
+  ReportUnavailableError,
+  checkedTime,
+  reportSchema,
+  transcriptWindows,
   writeReport,
-  writeReportWithOpenAI,
-  type CallReport,
   type ReportInput,
 } from './report';
 
+const segments = [
+  { startMs: 0, endMs: 5000, speaker: null, text: 'Tell me about yourself?' },
+  { startMs: 65_000, endMs: 70_000, speaker: null, text: 'I will send the deck on Friday.' },
+];
 const input: ReportInput = {
   kind: 'interview',
   title: 'Test',
   hostName: 'Anthony',
   source: 'web',
-  segments: [{ startMs: 0, endMs: 5000, speaker: 'A', text: 'Tell me about yourself?' }],
-  metrics: {
-    durationMs: 5000,
-    talkMs: 5000,
-    silenceShare: 0,
-    speakers: [],
-    topFillers: [],
+  segments,
+  metrics: { durationMs: 70_000, talkMs: 10_000, silenceShare: 80, speakers: [], topFillers: [] },
+};
+
+const answers = [
+  {
+    summary: 'An opening question.',
+    strengths: [{ title: 'Clear', detail: 'Open question', at: '[0:00]' }],
+    improvements: [{ title: 'Vague', detail: 'No goal', suggestion: 'Say it', at: '9:59' }],
+    keyMoments: [
+      { at: '1:05', label: 'Promise' },
+      { at: '7:77', label: 'Invented' },
+    ],
+    actionItems: [{ task: 'Send the deck', owner: 'null' }],
   },
-  frames: [],
-};
+  { headline: 'Solid', score: '7.4', summary: 's', practiceNext: ['a', 'b', 'c', 'd'] },
+  { pace: 'p', clarity: 'c', confidence: 'c', fillerWords: 'f', listening: 'l' },
+  { points: [{ title: 'Q1', detail: 'd', at: '' }] },
+];
+const reply = (value: unknown) =>
+  new Response(
+    JSON.stringify({ choices: [{ message: { content: `Here: ${JSON.stringify(value)}` } }] })
+  );
 
-const report: CallReport = {
-  headline: 'Solid',
-  overallScore: 7,
-  summary: 's',
-  speakers: [{ label: 'A', role: 'host' }],
-  strengths: [],
-  improvements: [],
-  delivery: { pace: 'p', clarity: 'c', confidence: 'c', fillerWords: 'f', listening: 'l' },
-  visuals: null,
-  focus: { title: 'Question by question', points: [] },
-  keyMoments: [],
-  actionItems: [],
-  practiceNext: ['x'],
-};
-
-function openaiResponse(status: number, body: unknown): typeof fetch {
-  return vi.fn(() => Promise.resolve(new Response(JSON.stringify(body), { status }))) as never;
-}
-
-describe('provider order', () => {
-  it('defaults to Claude then OpenAI and honours REPORT_PROVIDERS', () => {
-    expect(reportProviders({})).toEqual(['anthropic', 'openai']);
-    expect(reportProviders({ REPORT_PROVIDERS: 'openai, anthropic' })).toEqual([
-      'openai',
-      'anthropic',
-    ]);
-    expect(reportProviders({ REPORT_PROVIDERS: 'openai,bogus,openai' })).toEqual(['openai']);
-    expect(reportProviders({ REPORT_PROVIDERS: 'nonsense' })).toEqual(['anthropic', 'openai']);
-  });
+beforeEach(() => {
+  vi.stubEnv('C0MPUTE_API_KEY', 'ik_test');
+  vi.stubEnv('C0MPUTE_MODELS', 'one,two');
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
-describe('writeReport fallback', () => {
-  it('uses OpenAI when Claude is out of budget', async () => {
-    const openai = vi.fn(() => Promise.resolve({ report, model: 'gpt-5.4' }));
-    const result = await writeReport(input, {
-      providers: ['anthropic', 'openai'],
-      anthropic: () =>
-        writeReportWithOpenAI(input, {
-          apiKey: 'k',
-          fetchImpl: openaiResponse(429, {
-            error: { message: 'You exceeded your current quota', code: 'insufficient_quota' },
-          }),
-        }),
-      openai,
-    });
-    expect(result.model).toBe('gpt-5.4');
-    expect(openai).toHaveBeenCalledOnce();
+describe('writeReport on c0mpute', () => {
+  it('builds a valid report from small answers and checks quoted times', async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    answers.forEach((one) => fetchImpl.mockResolvedValueOnce(reply(one)));
+    const { report, model } = await writeReport(input, { fetchImpl });
+    expect(reportSchema.parse(report)).toEqual(report);
+    expect(model).toBe('one');
+    expect(report.overallScore).toBe(7);
+    expect(report.strengths[0]?.atMs).toBe(0);
+    expect(report.improvements[0]?.atMs).toBeNull();
+    expect(report.keyMoments).toEqual([{ atMs: 65_000, label: 'Promise' }]);
+    expect(report.actionItems).toEqual([{ task: 'Send the deck', owner: null }]);
+    expect(report.practiceNext).toHaveLength(3);
   });
 
-  it('asks the job to wait when every provider is out of budget', async () => {
-    const quota = () =>
-      writeReportWithOpenAI(input, {
-        apiKey: 'k',
-        fetchImpl: openaiResponse(429, { error: { message: 'quota', code: 'insufficient_quota' } }),
-      });
-    await expect(
-      writeReport(input, { providers: ['anthropic', 'openai'], anthropic: quota, openai: quota })
-    ).rejects.toBeInstanceOf(ReportQuotaError);
+  it('waits instead of failing when every model is down', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response('busy', { status: 503 }))
+    );
+    await expect(writeReport(input, { fetchImpl })).rejects.toBeInstanceOf(ReportUnavailableError);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
-  it('waits rather than fails when one is out of budget and the other is not configured', async () => {
-    await expect(
-      writeReport(input, {
-        providers: ['anthropic', 'openai'],
-        anthropic: () =>
-          writeReportWithOpenAI(input, {
-            apiKey: 'k',
-            fetchImpl: openaiResponse(429, { error: { code: 'insufficient_quota' } }),
-          }),
-        openai: () => writeReportWithOpenAI(input, { apiKey: '' as never }),
-      })
-    ).rejects.toBeInstanceOf(ReportQuotaError);
+  it('reads long calls in windows without losing a line', () => {
+    const long = Array.from({ length: 400 }, (_, i) => ({
+      startMs: i * 1000,
+      endMs: i * 1000 + 900,
+      speaker: null,
+      text: 'word '.repeat(20),
+    }));
+    const windows = transcriptWindows(long);
+    expect(windows.length).toBeGreaterThan(1);
+    expect(windows.flat()).toEqual(long);
   });
 
-  it('does not fall back on a bad request that is not about budget', async () => {
-    const openai = vi.fn();
-    await expect(
-      writeReport(input, {
-        providers: ['anthropic', 'openai'],
-        anthropic: () =>
-          writeReportWithOpenAI(input, {
-            apiKey: 'k',
-            fetchImpl: openaiResponse(400, { error: { message: 'bad schema' } }),
-          }),
-        openai,
-      })
-    ).rejects.toThrow(/bad schema/);
-    expect(openai).not.toHaveBeenCalled();
-  });
-});
-
-describe('OpenAI provider', () => {
-  it('sends a strict JSON schema and validates the reply', async () => {
-    let sent: Record<string, unknown> = {};
-    const fetchImpl = vi.fn((_url: string, init: RequestInit) => {
-      sent = JSON.parse(init.body as string) as Record<string, unknown>;
-      return Promise.resolve(
-        new Response(
-          JSON.stringify({
-            model: 'gpt-5.4-2026-03-05',
-            choices: [{ message: { content: JSON.stringify({ ...report, overallScore: 11.6 }) } }],
-          }),
-          { status: 200 }
-        )
-      );
-    }) as never;
-    const out = await writeReportWithOpenAI(input, { apiKey: 'k', fetchImpl });
-    expect(out.model).toBe('gpt-5.4-2026-03-05');
-    expect(out.report.overallScore).toBe(10);
-    const format = sent.response_format as { json_schema: { strict: boolean } };
-    expect(format.json_schema.strict).toBe(true);
-  });
-
-  it('makes every object strict: all keys required, no extras', () => {
-    const check = (node: unknown): void => {
-      if (!node || typeof node !== 'object') return;
-      const obj = node as Record<string, unknown>;
-      if (obj.type === 'object' && obj.properties) {
-        expect(obj.additionalProperties).toBe(false);
-        expect(obj.required).toEqual(Object.keys(obj.properties as object));
-      }
-      Object.values(obj).forEach(check);
-    };
-    check(strictJsonSchema());
+  it('accepts only times that exist in the transcript', () => {
+    expect(checkedTime('[1:05]', segments)).toBe(65_000);
+    expect(checkedTime('3:00', segments)).toBeNull();
+    expect(checkedTime('', segments)).toBeNull();
   });
 });

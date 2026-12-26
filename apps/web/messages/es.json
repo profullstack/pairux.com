@@ -2399,12 +2399,12 @@
     "listensFor": "Presta atención a",
     "mode": "Modelos",
     "modes": {
-      "auto": "Modelos gratuitos, nube de pago como respaldo",
+      "auto": "Modelos autoalojados, red c0mpute como respaldo",
       "free": "Solo modelos gratuitos autoalojados",
       "byok": "Mis propias claves de API",
-      "cloud": "Nube de máxima calidad (pago por uso)"
+      "cloud": "Red c0mpute primero (modelos más grandes)"
     },
-    "pricingNote": "Los modelos gratuitos se ejecutan en nuestros servidores sin coste. Los modelos en la nube son de pago por uso al coste del proveedor + 10 %, o gratis con tus propias claves.",
+    "pricingNote": "La IA no tiene coste adicional aquí: funciona en nuestros propios servidores y en la red c0mpute, o con tus propias claves si las añades.",
     "settings": "Claves y saldo",
     "start": "Iniciar copiloto",
     "stop": "Detener y redactar seguimientos",
@@ -2544,7 +2544,7 @@
     "saveKey": "Guardar",
     "removeKey": "Quitar",
     "walletTitle": "Saldo de pago por uso: {balance}",
-    "walletIntro": "Solo se usa cuando un modelo en la nube funciona con nuestras claves: coste del proveedor + 10 %. Los modelos gratuitos y tus propias claves no cuestan nada.",
+    "walletIntro": "El copiloto ya no cobra por la IA. Este es tu crédito y uso anteriores.",
     "addCredit": "Añadir {amount}",
     "usageWhen": "Cuándo",
     "usageWhat": "Qué",

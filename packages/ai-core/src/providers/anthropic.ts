@@ -16,8 +16,8 @@ import type {
 
 /**
  * Structural view of the Anthropic Messages client. `ai-core` does not depend on
- * `@anthropic-ai/sdk` directly — the desktop host injects a real `new Anthropic()`
- * (managed key or BYOK). This keeps the package light and trivially testable, and
+ * `@anthropic-ai/sdk` directly — the desktop host injects an `Anthropic`
+ * client built with the user's own key (BYOK only). This keeps the package light and trivially testable, and
  * makes the "only text crosses this boundary" guarantee explicit in the types.
  */
 export interface AnthropicContentBlock {
@@ -46,7 +46,7 @@ export interface AnthropicClientLike {
 
 export interface AnthropicProviderOptions {
   client: AnthropicClientLike;
-  /** Defaults to Haiku 4.5 — see config.ts / review finding F3. */
+  /** Defaults to Haiku 4.5. */
   model?: string;
   maxTokens?: number;
 }

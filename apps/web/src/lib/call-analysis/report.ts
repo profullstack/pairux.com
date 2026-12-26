@@ -1,15 +1,18 @@
 /**
- * The feedback report: Claude reads the transcript (with speakers and
- * timestamps), the measured delivery metrics and a handful of screen stills,
- * and returns structured coaching for the host.
+ * The feedback report, written on c0mpute: structured coaching for the host
+ * from the transcript and the measured delivery metrics.
+ *
+ * The models are small, so the call is read in windows and each question is
+ * small: what happened in this stretch, then the overall score and summary,
+ * then the delivery notes, then the focus for this kind of call. Code owns the
+ * structure, checks every quoted time against the transcript and drops what
+ * does not hold up. c0mpute's chat reads text only, so screen stills are not
+ * reviewed (`visuals` is null).
  */
-import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod/v4';
 import type { CallAnalysisKind } from '@pairux/shared-types';
+import { C0mputeError, c0mputeJson } from '@/lib/ai/c0mpute';
 import { formatClock, type CallMetrics, type TranscriptSegment } from './metrics';
-
-export const REPORT_MODEL = 'claude-opus-5';
 
 const moment = z.object({
   title: z.string(),
@@ -46,41 +49,32 @@ export const reportSchema = z.object({
 
 export type CallReport = z.infer<typeof reportSchema>;
 
-const KIND_GUIDE: Record<CallAnalysisKind, { label: string; focus: string }> = {
+const KIND_GUIDE: Record<CallAnalysisKind, { label: string; title: string; focus: string }> = {
   general: {
     label: 'call',
+    title: 'How the call went',
     focus:
-      'Focus title: "How the call went". Cover whether the call reached its goal, how well people were heard, and what would have made it shorter or clearer.',
+      'Cover whether the call reached its goal, how well people were heard, and what would have made it shorter or clearer.',
   },
   interview: {
     label: 'interview',
+    title: 'Question by question',
     focus:
-      'Focus title: "Question by question". For each substantial question asked, one point: what was asked, how the answer landed (structure, specifics, examples, length), and a stronger way to answer it. If the host was the interviewer rather than the candidate, assess their questions and how they listened instead.',
+      'For each substantial question asked, one point: what was asked, how the answer landed (structure, specifics, examples, length), and a stronger way to answer it. If the host was the interviewer rather than the candidate, assess their questions and how they listened instead.',
   },
   'team-sync': {
     label: 'team sync',
+    title: 'Decisions and follow-through',
     focus:
-      'Focus title: "Decisions and follow-through". List the decisions reached, the open questions left hanging, and where the meeting drifted. Fill actionItems with every commitment made, with its owner when one was named.',
+      'List the decisions reached, the open questions left hanging, and where the meeting drifted.',
   },
   presentation: {
     label: 'presentation',
+    title: 'Structure and story',
     focus:
-      'Focus title: "Structure and story". Assess the opening, the through-line, the transitions, and the close; note where the audience was likely lost and how questions were handled. Use the screen stills to judge the slides or demo: density, legibility, and whether what was on screen matched what was being said.',
+      'Assess the opening, the through-line, the transitions, and the close; note where the audience was likely lost and how questions were handled.',
   },
 };
-
-function systemPrompt(kind: CallAnalysisKind): string {
-  const guide = KIND_GUIDE[kind];
-  return `You are a candid, specific communication coach. The host of a ${guide.label} held over PairUX (a screen-sharing and call app) asked for feedback on how it went, so they can do better next time.
-
-Write for the host. Be direct and concrete: every strength and improvement cites what actually happened, with the call time (atMs) where it applies. Prefer three sharp points over eight vague ones. Do not pad, do not flatter, and do not invent anything that is not in the transcript, metrics or stills.
-
-The metrics were measured from the transcript and are accurate; use them as evidence (for example "you spoke 71% of the time"), and do not recompute them. Speaker labels come from automatic diarization and can be imperfect: in "speakers", say which label is most likely the host and what each other speaker's role seems to be.
-
-overallScore is 1 to 10, where 5 is an ordinary ${guide.label} and 8 or more is genuinely strong. ${guide.focus}
-
-Set visuals to null when there are no screen stills. keyMoments marks the 3 to 8 moments worth replaying. practiceNext is the top three things to practice before the next ${guide.label}, each one sentence.`;
-}
 
 function transcriptText(segments: TranscriptSegment[]): string {
   return segments
@@ -93,7 +87,7 @@ function metricsText(metrics: CallMetrics): string {
     `Duration: ${formatClock(metrics.durationMs)}; nobody speaking ${String(metrics.silenceShare)}% of the time.`,
     ...metrics.speakers.map(
       (s) =>
-        `${s.speaker}: ${String(s.talkShare)}% of talk time, ${String(s.words)} words at ${String(s.wordsPerMinute)} wpm, ` +
+        `${s.speaker === 'Speaker' ? 'Everyone together' : s.speaker}: ${String(s.talkShare)}% of talk time, ${String(s.words)} words at ${String(s.wordsPerMinute)} wpm, ` +
         `${String(s.fillerWords)} filler words (${String(s.fillerRate)} per 100 words), ${String(s.questions)} questions, ` +
         `${String(s.turns)} turns, longest turn ${formatClock(s.longestTurnMs)}, cut in ${String(s.interruptions)} times.`
     ),
@@ -113,251 +107,216 @@ export interface ReportInput {
   source: 'web' | 'desktop' | 'mobile';
   segments: TranscriptSegment[];
   metrics: CallMetrics;
-  /** JPEG stills with their call time, already down-selected. */
-  frames: { atMs: number; jpeg: Buffer }[];
-}
-
-export class ReportRefusedError extends Error {}
-
-/**
- * Every provider tried was out of budget or rate limited. Not the recording's
- * fault: the job waits and tries again later without using up an attempt.
- */
-export class ReportQuotaError extends Error {}
-
-/** A provider-side failure worth trying the next provider for. */
-class ProviderUnavailableError extends Error {
-  constructor(
-    message: string,
-    readonly quota: boolean
-  ) {
-    super(message);
-  }
-}
-
-export type ReportProvider = 'anthropic' | 'openai';
-
-export const OPENAI_REPORT_MODEL = 'gpt-5.4';
-
-export interface WrittenReport {
-  report: CallReport;
-  /** Which model wrote it, e.g. "claude-opus-5" or "gpt-5.4". */
-  model: string;
 }
 
 function contextText(input: ReportInput): string {
-  const context = [
+  return [
     input.title ? `Call title: ${input.title}` : null,
     input.hostName ? `Host: ${input.hostName}` : null,
     input.source === 'mobile'
       ? 'Captured on the host’s phone: only the host’s own microphone was recorded, so other speakers may be missing or faint.'
       : 'Captured by the host’s app: the audio includes every participant.',
+    input.segments.some((one) => one.speaker)
+      ? null
+      : 'Voices are not told apart in this transcript: never say who spoke or how much each person spoke unless the words make it plain.',
   ]
     .filter(Boolean)
     .join('\n');
-  return `${context}\n\n<metrics>\n${metricsText(input.metrics)}\n</metrics>\n\n<transcript>\n${transcriptText(input.segments)}\n</transcript>\n\nWrite the feedback report.`;
-}
-
-function finish(parsed: CallReport): CallReport {
-  return { ...parsed, overallScore: Math.min(10, Math.max(1, Math.round(parsed.overallScore))) };
-}
-
-const QUOTA_TEXT = /usage limit|credit balance|insufficient_quota|quota|billing/i;
-
-export async function writeReportWithAnthropic(
-  input: ReportInput,
-  client = new Anthropic()
-): Promise<WrittenReport> {
-  const content: Anthropic.Beta.BetaContentBlockParam[] = [];
-  for (const frame of input.frames) {
-    content.push({ type: 'text', text: `Screen at ${formatClock(frame.atMs)}:` });
-    content.push({
-      type: 'image',
-      source: { type: 'base64', media_type: 'image/jpeg', data: frame.jpeg.toString('base64') },
-    });
-  }
-  content.push({ type: 'text', text: contextText(input) });
-
-  let response;
-  try {
-    response = await client.beta.messages.parse({
-      model: REPORT_MODEL,
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      thinking: { type: 'adaptive' },
-      system: systemPrompt(input.kind),
-      messages: [{ role: 'user', content }],
-      output_config: { format: betaZodOutputFormat(reportSchema) },
-    });
-  } catch (error) {
-    if (error instanceof Anthropic.RateLimitError) {
-      throw new ProviderUnavailableError(`Anthropic: ${error.message}`, true);
-    }
-    if (
-      error instanceof Anthropic.AuthenticationError ||
-      error instanceof Anthropic.PermissionDeniedError
-    ) {
-      throw new ProviderUnavailableError(`Anthropic: ${error.message}`, false);
-    }
-    if (error instanceof Anthropic.BadRequestError && QUOTA_TEXT.test(error.message)) {
-      throw new ProviderUnavailableError(`Anthropic: ${error.message}`, true);
-    }
-    if (
-      error instanceof Anthropic.InternalServerError ||
-      error instanceof Anthropic.APIConnectionError
-    ) {
-      throw new ProviderUnavailableError(`Anthropic: ${error.message}`, false);
-    }
-    throw error;
-  }
-
-  if (response.stop_reason === 'refusal') {
-    throw new ReportRefusedError('The model declined to write this report');
-  }
-  const parsed = response.parsed_output;
-  if (!parsed) throw new Error(`Report was not valid JSON (stop: ${String(response.stop_reason)})`);
-  return { report: finish(parsed), model: response.model };
 }
 
 /**
- * JSON Schema for OpenAI strict structured outputs: every property required
- * and no extra keys, which is what `strict: true` demands.
+ * c0mpute could not answer right now. Not the recording's fault: the job waits
+ * and tries again later without using up an attempt.
  */
-export function strictJsonSchema(): Record<string, unknown> {
-  const walk = (node: unknown): unknown => {
-    if (Array.isArray(node)) return node.map(walk);
-    if (!node || typeof node !== 'object') return node;
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(node)) {
-      if (key === '$schema') continue;
-      out[key] = walk(value);
-    }
-    if (out.type === 'object' && out.properties && typeof out.properties === 'object') {
-      out.required = Object.keys(out.properties);
-      out.additionalProperties = false;
-    }
-    return out;
-  };
-  return walk(z.toJSONSchema(reportSchema)) as Record<string, unknown>;
+export class ReportUnavailableError extends Error {}
+
+export interface WrittenReport {
+  report: CallReport;
+  /** Which model wrote it, e.g. "eriktonon/qwen3.8-uncensored:9b". */
+  model: string;
 }
 
-export async function writeReportWithOpenAI(
-  input: ReportInput,
-  opts: { apiKey?: string; model?: string; fetchImpl?: typeof fetch } = {}
-): Promise<WrittenReport> {
-  const apiKey = opts.apiKey ?? process.env.OPENAI_API_KEY;
-  if (!apiKey)
-    throw new ProviderUnavailableError('OpenAI: OPENAI_API_KEY is not configured', false);
-  const model = opts.model ?? process.env.OPENAI_REPORT_MODEL ?? OPENAI_REPORT_MODEL;
+const WINDOW_CHARS = 7000;
+const MAX_WINDOWS = 16;
 
-  const content: Record<string, unknown>[] = [];
-  for (const frame of input.frames) {
-    content.push({ type: 'text', text: `Screen at ${formatClock(frame.atMs)}:` });
-    content.push({
-      type: 'image_url',
-      image_url: { url: `data:image/jpeg;base64,${frame.jpeg.toString('base64')}` },
-    });
-  }
-  content.push({ type: 'text', text: contextText(input) });
-
-  let res: Response;
-  try {
-    res = await (opts.fetchImpl ?? fetch)('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model,
-        max_completion_tokens: 16000,
-        messages: [
-          { role: 'system', content: systemPrompt(input.kind) },
-          { role: 'user', content },
-        ],
-        response_format: {
-          type: 'json_schema',
-          json_schema: { name: 'call_report', strict: true, schema: strictJsonSchema() },
-        },
-      }),
-    });
-  } catch (error) {
-    throw new ProviderUnavailableError(`OpenAI: ${String(error)}`, false);
-  }
-
-  const body = (await res.json().catch(() => ({}))) as {
-    error?: { message?: string; code?: string; type?: string };
-    model?: string;
-    choices?: {
-      message?: { content?: string | null; refusal?: string | null };
-      finish_reason?: string;
-    }[];
-  };
-  if (!res.ok) {
-    const message = `OpenAI ${String(res.status)}: ${body.error?.message ?? 'request failed'}`;
-    const quota =
-      res.status === 429 ||
-      QUOTA_TEXT.test(`${body.error?.code ?? ''} ${body.error?.message ?? ''}`);
-    if (quota || res.status === 401 || res.status === 403 || res.status >= 500) {
-      throw new ProviderUnavailableError(message, quota);
+/** The transcript in stretches a small model can read, never cutting a segment. */
+export function transcriptWindows(segments: TranscriptSegment[]): TranscriptSegment[][] {
+  const total = transcriptText(segments).length;
+  const size = Math.max(WINDOW_CHARS, Math.ceil(total / MAX_WINDOWS));
+  const windows: TranscriptSegment[][] = [];
+  let current: TranscriptSegment[] = [];
+  let used = 0;
+  for (const segment of segments) {
+    const length = segment.text.length + 16;
+    if (current.length && used + length > size) {
+      windows.push(current);
+      current = [];
+      used = 0;
     }
-    throw new Error(message);
+    current.push(segment);
+    used += length;
   }
-  const choice = body.choices?.[0];
-  if (choice?.message?.refusal)
-    throw new ReportRefusedError('The model declined to write this report');
-  const text = choice?.message?.content;
-  if (!text)
-    throw new Error(`OpenAI returned no report (finish: ${String(choice?.finish_reason)})`);
-  const parsed = reportSchema.parse(JSON.parse(text));
-  return { report: finish(parsed), model: body.model ?? model };
+  if (current.length) windows.push(current);
+  return windows;
 }
 
-/** Provider order from REPORT_PROVIDERS ("anthropic,openai" by default). */
-export function reportProviders(
-  env: Record<string, string | undefined> = process.env
-): ReportProvider[] {
-  const listed = (env.REPORT_PROVIDERS ?? 'anthropic,openai')
-    .split(',')
-    .map((p) => p.trim().toLowerCase())
-    .filter((p): p is ReportProvider => p === 'anthropic' || p === 'openai');
-  return listed.length > 0 ? [...new Set(listed)] : ['anthropic', 'openai'];
+/** "12:34" or "1:02:03" as ms, only when the transcript has a line at that time. */
+export function checkedTime(clock: string, segments: TranscriptSegment[]): number | null {
+  const found = /(?:(\d+):)?(\d{1,2}):(\d{2})/.exec(clock);
+  if (!found) return null;
+  const at = (Number(found[1] ?? 0) * 3600 + Number(found[2]) * 60 + Number(found[3])) * 1000;
+  const line = segments.find((one) => Math.abs(one.startMs - at) < 1500);
+  return line ? line.startMs : null;
 }
 
-/**
- * Write the report with the first provider that can: Claude, then OpenAI by
- * default. A provider that is out of budget, rate limited, unauthorised or
- * down hands over to the next; any other failure (bad output, refusal) stops
- * here. If a provider was out of budget and none could write it, ReportQuotaError tells the job
- * to wait rather than burn an attempt.
- */
+const text = z.string().trim();
+const point = z.object({ title: text.min(1), detail: text.min(1), at: text.default('') });
+const windowSchema = z.object({
+  summary: text.min(1),
+  strengths: z.array(point).default([]),
+  improvements: z.array(point.extend({ suggestion: text.default('') })).default([]),
+  keyMoments: z.array(z.object({ at: text, label: text.min(1) })).default([]),
+  actionItems: z
+    .array(z.object({ task: text.min(1), owner: text.nullable().default(null) }))
+    .default([]),
+});
+const overallSchema = z.object({
+  headline: text.min(1),
+  score: z.coerce.number().min(1).max(10),
+  summary: text.min(1),
+  practiceNext: z.array(text.min(1)).min(1),
+});
+const deliverySchema = reportSchema.shape.delivery;
+const focusSchema = z.object({ points: z.array(point).min(1) });
+
+const NOBODY =
+  /^(|none|null|n\/a|not specified|unassigned|(unknown|unnamed|unidentified)\b.*|(the )?speaker\b.*)$/i;
+
+/** Drop repeats across windows and keep an even spread of the rest. */
+function distinct<T>(items: T[], name: (item: T) => string, max: number): T[] {
+  const seen = new Set<string>();
+  const kept = items.filter((item) => {
+    const key = name(item).toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return pickEvenly(kept, max);
+}
+
 export async function writeReport(
   input: ReportInput,
-  deps: {
-    providers?: ReportProvider[];
-    anthropic?: (input: ReportInput) => Promise<WrittenReport>;
-    openai?: (input: ReportInput) => Promise<WrittenReport>;
-  } = {}
+  deps: { fetchImpl?: typeof fetch } = {}
 ): Promise<WrittenReport> {
-  const run: Record<ReportProvider, (input: ReportInput) => Promise<WrittenReport>> = {
-    anthropic: deps.anthropic ?? ((i) => writeReportWithAnthropic(i)),
-    openai: deps.openai ?? ((i) => writeReportWithOpenAI(i)),
-  };
-  const failures: ProviderUnavailableError[] = [];
-  for (const provider of deps.providers ?? reportProviders()) {
+  const guide = KIND_GUIDE[input.kind];
+  const system =
+    `You are a candid, specific communication coach. The host of a ${guide.label} held over PairUX (a screen-sharing and call app) wants to do better next time. ` +
+    'Write to the host as "you". Be direct and concrete. Use only what is in the text you are given; never invent anything. Do not flatter.';
+  const context = contextText(input);
+  let model = '';
+  const ask = async <T>(user: string, schema: z.ZodType<T>, shape: string): Promise<T> => {
     try {
-      return await run[provider](input);
+      const answer = await c0mputeJson({
+        system,
+        user,
+        schema,
+        shape,
+        maxTokens: 2000,
+        timeoutMs: 120_000,
+        ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),
+      });
+      model = answer.model;
+      return answer.value;
     } catch (error) {
-      if (!(error instanceof ProviderUnavailableError)) throw error;
-      console.warn(
-        `[call-analysis] ${provider} unavailable, trying the next provider:`,
-        error.message
-      );
-      failures.push(error);
+      if (error instanceof C0mputeError) throw new ReportUnavailableError(error.message);
+      throw error;
     }
+  };
+
+  const windows = transcriptWindows(input.segments);
+  const parts: z.infer<typeof windowSchema>[] = [];
+  for (const [index, window] of windows.entries()) {
+    parts.push(
+      await ask(
+        `${context}\n\nTranscript, part ${String(index + 1)} of ${String(windows.length)}:\n${transcriptText(window)}\n\n` +
+          'About this part only: summarise it in two sentences; give up to 2 things the host did well and up to 2 to improve (each with a concrete suggestion of what to do or say instead), citing what was said; up to 2 moments worth replaying; and every task someone committed to. ' +
+          'Copy each "at" from the [time] of the line it is about. Use empty lists when there is nothing.',
+        windowSchema,
+        '{"summary":"...","strengths":[{"title":"...","detail":"...","at":"0:00"}],"improvements":[{"title":"...","detail":"...","suggestion":"...","at":"0:00"}],"keyMoments":[{"at":"0:00","label":"..."}],"actionItems":[{"task":"...","owner":"name or null"}]}'
+      )
+    );
   }
-  const summary = failures.map((f) => f.message).join(' | ');
-  // Out of budget somewhere and nothing else worked: wait it out rather than fail.
-  if (failures.some((f) => f.quota)) throw new ReportQuotaError(summary);
-  throw new Error(`No report provider could write the report: ${summary}`);
+
+  const notes = parts
+    .map((part, index) =>
+      [
+        `Part ${String(index + 1)}: ${part.summary}`,
+        ...part.strengths.map((one) => `+ [${one.at}] ${one.title}: ${one.detail}`),
+        ...part.improvements.map((one) => `- [${one.at}] ${one.title}: ${one.detail}`),
+        ...part.actionItems.map((one) => `Task agreed: ${one.task}`),
+      ].join('\n')
+    )
+    .join('\n\n');
+  const measured = `${context}\n\nMeasured from the transcript (accurate, use as evidence):\n${metricsText(input.metrics)}`;
+  const basis = `${measured}\n\nNotes on the call:\n${notes}`;
+
+  const overall = await ask(
+    `${basis}\n\nGive the call a headline (under 12 words), a score from 1 to 10 where 5 is an ordinary ${guide.label} and 8 or more is genuinely strong, a summary of three or four sentences, and the top three things to practice before the next ${guide.label}, one sentence each.`,
+    overallSchema,
+    '{"headline":"...","score":5,"summary":"...","practiceNext":["...","...","..."]}'
+  );
+  const delivery = await ask(
+    `${basis}\n\nComment on the delivery, one or two sentences each: pace, clarity, confidence, filler words, and listening.`,
+    deliverySchema,
+    '{"pace":"...","clarity":"...","confidence":"...","fillerWords":"...","listening":"..."}'
+  );
+  const focus = await ask(
+    `${basis}\n\n${guide.focus} Give two to five points. Copy each "at" from the [time] in the notes, or use "".`,
+    focusSchema,
+    '{"points":[{"title":"...","detail":"...","at":"0:00"}]}'
+  );
+
+  const timed = ({ title, detail, at }: z.infer<typeof point>) => ({
+    title,
+    detail,
+    atMs: checkedTime(at, input.segments),
+  });
+  return {
+    model,
+    report: {
+      headline: overall.headline,
+      overallScore: Math.round(overall.score),
+      summary: overall.summary,
+      speakers: [],
+      strengths: distinct(
+        parts.flatMap((part) => part.strengths),
+        (one) => one.title,
+        5
+      ).map(timed),
+      improvements: distinct(
+        parts.flatMap((part) => part.improvements),
+        (one) => one.title,
+        5
+      ).map((one) => ({ ...timed(one), suggestion: one.suggestion })),
+      delivery,
+      visuals: null,
+      focus: { title: guide.title, points: focus.points.slice(0, 5).map(timed) },
+      keyMoments: distinct(
+        parts.flatMap((part) => part.keyMoments),
+        (one) => one.label,
+        8
+      ).flatMap(({ at, label }) => {
+        const atMs = checkedTime(at, input.segments);
+        return atMs === null ? [] : [{ atMs, label }];
+      }),
+      actionItems: distinct(
+        parts.flatMap((part) => part.actionItems),
+        (one) => one.task,
+        20
+      ).map(({ task, owner }) => ({ task, owner: owner && !NOBODY.test(owner) ? owner : null })),
+      practiceNext: overall.practiceNext.slice(0, 3),
+    },
+  };
 }
 
 /** Evenly spaced pick of at most `max` items, always keeping the first and last. */

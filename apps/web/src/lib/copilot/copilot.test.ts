@@ -6,10 +6,10 @@ import { COPILOT_STRINGS_EN } from '@pairux/meeting-copilot/strings';
 import type { TranscriptLine } from '@pairux/meeting-copilot/types';
 import en from '../../../messages/en.json';
 import { isThin, lastSeconds, mergeUpdate, placeholder, talkListen, THIN_WORDS } from './analysis';
-import { validKeyShape, type CopilotAccounts } from './account';
+import { validKeyShape } from './account';
 import { openLegacyKey } from './keys';
-import { CopilotLlm, CopilotLlmError, boundSchema, extractJson } from './llm';
-import { chargeMicros, claudeCostMicros, scribeCostMicros } from './pricing';
+import { CopilotLlm, CopilotLlmError, boundSchema } from './llm';
+import { extractJson } from '@/lib/ai/c0mpute';
 import { Cooldowns, providerChain, type ProviderContext } from './providers';
 import type { UpdateOutput } from './prompts';
 import { CopilotVoice, whisperLanguage, whisperToScribe } from './voice';
@@ -31,47 +31,28 @@ const line = (
   until,
 });
 
-describe('pay as you go pricing', () => {
-  it('charges provider cost plus 10%, rounded up', () => {
-    expect(chargeMicros(1000)).toBe(1100);
-    expect(chargeMicros(1)).toBe(2);
-    expect(chargeMicros(0)).toBe(0);
-  });
-  it('prices Claude per million tokens', () => {
-    // Opus 5.5: $4 in, $20 out per MTok -> 1M in + 1M out = $24.
-    expect(claudeCostMicros('claude-opus-5-5', 1_000_000, 1_000_000)).toBe(24_000_000);
-    expect(claudeCostMicros('claude-haiku-5-5', 1_000_000, 0)).toBe(100_000);
-    // An unknown model is charged at the dearest price we use, never free.
-    expect(claudeCostMicros('mystery', 1_000_000, 0)).toBe(4_000_000);
-  });
-  it('prices Scribe at $0.22 per hour of 16 kHz audio', () => {
-    expect(scribeCostMicros(16_000 * 3600)).toBe(220_000);
-    expect(scribeCostMicros(0)).toBe(0);
-  });
-});
-
 describe('provider chains: free first, paid as fallback or override', () => {
-  const options = { local: true, own: ['anthropic' as const], ours: 'anthropic' as const };
-  it('auto tries the free model, then own key, then PAYG', () => {
+  const options = { local: true, own: ['anthropic' as const], c0mpute: true };
+  it('auto tries the free model, then own key, then c0mpute', () => {
     expect(providerChain('auto', options)).toEqual([
       { kind: 'local' },
       { kind: 'own', provider: 'anthropic' },
-      { kind: 'ours', provider: 'anthropic' },
+      { kind: 'c0mpute' },
     ]);
   });
   it('free never reaches a paid provider', () => {
     expect(providerChain('free', options)).toEqual([{ kind: 'local' }]);
   });
-  it('byok uses own keys then free models, never ours', () => {
+  it('byok uses own keys then free models, never c0mpute', () => {
     expect(providerChain('byok', options)).toEqual([
       { kind: 'own', provider: 'anthropic' },
       { kind: 'local' },
     ]);
   });
-  it('cloud puts paid first and keeps the free model as fallback', () => {
+  it('cloud puts keys and c0mpute first and keeps the free model as fallback', () => {
     expect(providerChain('cloud', options)).toEqual([
       { kind: 'own', provider: 'anthropic' },
-      { kind: 'ours', provider: 'anthropic' },
+      { kind: 'c0mpute' },
       { kind: 'local' },
     ]);
   });
@@ -309,11 +290,6 @@ describe('CopilotLlm', () => {
     admin: false,
     ...patch,
   });
-  const accounts = (balance: number) =>
-    ({
-      balanceMicros: vi.fn(() => Promise.resolve(balance)),
-      charge: vi.fn(),
-    }) as unknown as CopilotAccounts;
   const reply = (content: string) =>
     new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
 
@@ -324,20 +300,19 @@ describe('CopilotLlm', () => {
 
   it('answers from the free local model first', async () => {
     const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(reply('{"answer":"local"}')));
-    const llm = new CopilotLlm(accounts(0), fetchImpl as unknown as typeof fetch);
+    const llm = new CopilotLlm(fetchImpl as unknown as typeof fetch);
     const result = await llm.run(ctx(), { name: 't', system: 's', prompt: 'p', schema });
     expect(result.data.answer).toBe('local');
     expect(result.provider).toContain('free');
     expect(fetchImpl.mock.calls[0]?.[0]).toEqual(expect.stringContaining('11434'));
   });
 
-  it('falls back to the owner key when the local model fails, and never charges for it', async () => {
-    const wallet = accounts(0);
+  it('falls back to the owner key when the local model fails', async () => {
     const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(new Response('down', { status: 502 }))
       .mockResolvedValueOnce(reply('{"answer":"own key"}'));
-    const llm = new CopilotLlm(wallet, fetchImpl as unknown as typeof fetch);
+    const llm = new CopilotLlm(fetchImpl as unknown as typeof fetch);
     const result = await llm.run(ctx({ keys: { openai: 'sk-test-0000000000000000000' } }), {
       name: 't',
       system: 's',
@@ -347,33 +322,33 @@ describe('CopilotLlm', () => {
     expect(result.data.answer).toBe('own key');
     expect(result.provider).toContain('your key');
     expect(String(fetchImpl.mock.calls[1]?.[0])).toBe('https://api.openai.com/v1/chat/completions');
-    expect(wallet.charge).not.toHaveBeenCalled();
   });
 
-  it('skips pay-as-you-go with an empty wallet and says why', async () => {
-    const previous = process.env.ANTHROPIC_API_KEY;
-    process.env.ANTHROPIC_API_KEY = 'sk-ant-test';
+  it('uses c0mpute, never a paid provider, when the local model is down', async () => {
+    vi.stubEnv('C0MPUTE_API_KEY', 'ik_test');
+    vi.stubEnv('C0MPUTE_MODELS', 'one,two');
+    vi.stubEnv('ANTHROPIC_API_KEY', 'sk-ant-must-not-be-used');
     try {
-      const fetchImpl = vi.fn<typeof fetch>(() =>
-        Promise.resolve(new Response('down', { status: 502 }))
-      );
-      const llm = new CopilotLlm(accounts(0), fetchImpl as unknown as typeof fetch);
-      const failure = await llm
-        .run(ctx(), { name: 't', system: 's', prompt: 'p', schema })
-        .catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(CopilotLlmError);
-      expect((failure as CopilotLlmError).problems).toContain(
-        'Pay-as-you-go AI needs copilot credit.'
-      );
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response('down', { status: 502 }))
+        .mockResolvedValueOnce(reply('I cannot do that.'))
+        .mockResolvedValueOnce(reply('Sure! {"answer":"network"} Hope that helps.'));
+      const llm = new CopilotLlm(fetchImpl);
+      const result = await llm.run(ctx(), { name: 't', system: 's', prompt: 'p', schema });
+      expect(result).toEqual({ data: { answer: 'network' }, provider: 'two (free, c0mpute)' });
+      expect(fetchImpl.mock.calls.slice(1).map((call) => call[0])).toEqual([
+        'https://infernetprotocol.com/v1/chat/completions',
+        'https://infernetprotocol.com/v1/chat/completions',
+      ]);
     } finally {
-      if (previous === undefined) delete process.env.ANTHROPIC_API_KEY;
-      else process.env.ANTHROPIC_API_KEY = previous;
+      vi.unstubAllEnvs();
     }
   });
 
   it('rejects a reply in the wrong shape', async () => {
     const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(reply('{"nope":1}')));
-    const llm = new CopilotLlm(accounts(0), fetchImpl as unknown as typeof fetch);
+    const llm = new CopilotLlm(fetchImpl as unknown as typeof fetch);
     await expect(
       llm.run(ctx({ mode: 'free' }), { name: 't', system: 's', prompt: 'p', schema })
     ).rejects.toBeInstanceOf(CopilotLlmError);
@@ -396,12 +371,7 @@ describe('CopilotVoice', () => {
 
   it('returns nothing for silence without calling a provider', async () => {
     const fetchImpl = vi.fn();
-    const voice = new CopilotVoice(
-      {} as CopilotAccounts,
-      () => ctx,
-      () => null,
-      fetchImpl as unknown as typeof fetch
-    );
+    const voice = new CopilotVoice(() => ctx, fetchImpl as unknown as typeof fetch);
     const heard = await voice.hear(encodeWav(new Float32Array(16_000)), 'by');
     expect(heard.turns).toEqual([]);
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -423,12 +393,7 @@ describe('CopilotVoice', () => {
         )
       )
     );
-    const voice = new CopilotVoice(
-      {} as CopilotAccounts,
-      () => ctx,
-      () => null,
-      fetchImpl as unknown as typeof fetch
-    );
+    const voice = new CopilotVoice(() => ctx, fetchImpl as unknown as typeof fetch);
     const heard = await voice.hear(tone(), 'by');
     expect(heard.turns.map((turn) => turn.text).join(' ')).toContain('Hello');
     expect(voice.current).toContain('free');
@@ -439,12 +404,7 @@ describe('CopilotVoice', () => {
     const fetchImpl = vi.fn<typeof fetch>(() =>
       Promise.resolve(new Response('down', { status: 500 }))
     );
-    const voice = new CopilotVoice(
-      {} as CopilotAccounts,
-      () => ctx,
-      () => null,
-      fetchImpl as unknown as typeof fetch
-    );
+    const voice = new CopilotVoice(() => ctx, fetchImpl as unknown as typeof fetch);
     await expect(voice.hear(tone(), 'by')).rejects.toMatchObject({ status: 503 });
   });
 });

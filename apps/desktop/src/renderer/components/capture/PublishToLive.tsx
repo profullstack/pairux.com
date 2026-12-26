@@ -185,9 +185,9 @@ export function PublishToLive({ session }: PublishToLiveProps) {
     }
   };
 
-  // Generate a custom banner with AI, using the current banner (the default or a
-  // previously picked one) as design inspiration. The server tries OpenAI first,
-  // then falls back to Anthropic; we cover-crop the result to 16:9 like any pick.
+  // Generate a custom banner with AI from the title, description and prompt. The
+  // server starts a job that takes minutes; poll it, then cover-crop the result
+  // to 16:9 like any pick.
   const onGenerateBanner = async () => {
     setError(null);
     setGenerating(true);
@@ -197,25 +197,30 @@ export function PublishToLive({ session }: PublishToLiveProps) {
         setError('Sign in on this device to generate a banner.');
         return;
       }
-      const current = bannerDataUrlRef.current ?? bannerPreview ?? session.banner_url ?? undefined;
-      const res = await fetch(`${API_BASE_URL}/api/live/generate-banner`, {
+      const url = `${API_BASE_URL}/api/live/generate-banner`;
+      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
+      let res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          imageDataUrl: current,
-          subject,
-          description,
-          prompt: bannerPrompt.trim() || undefined,
-        }),
+        headers,
+        body: JSON.stringify({ subject, description, prompt: bannerPrompt.trim() || undefined }),
       });
-      const body = (await res.json().catch(() => ({}))) as {
-        data?: { image?: string };
-        error?: string;
-      };
-      const image = body.data?.image;
-      if (!res.ok || !image) {
-        setError(body.error ?? 'Could not generate a banner. Try again.');
-        return;
+      let image: string | undefined;
+      let jobId: string | undefined;
+      const until = Date.now() + 45 * 60_000;
+      for (;;) {
+        const body = (await res.json().catch(() => ({}))) as {
+          data?: { image?: string; jobId?: string };
+          error?: string;
+        };
+        image = body.data?.image;
+        jobId ??= body.data?.jobId;
+        if (!res.ok || (!image && (!jobId || Date.now() > until))) {
+          setError(body.error ?? 'Could not generate a banner. Try again.');
+          return;
+        }
+        if (image) break;
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        res = await fetch(`${url}?job=${String(jobId)}`, { headers });
       }
       const cropped = await cropTo16x9(dataUrlToBlob(image));
       bannerBlobRef.current = cropped.blob;

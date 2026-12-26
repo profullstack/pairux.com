@@ -2399,12 +2399,12 @@
     "listensFor": "Dikkat ettiği konular",
     "mode": "Modeller",
     "modes": {
-      "auto": "Ücretsiz modeller, yedek olarak ücretli bulut",
+      "auto": "Kendi sunucumuzdaki modeller, yedek olarak c0mpute ağı",
       "free": "Yalnızca ücretsiz, kendi sunucumuzdaki modeller",
       "byok": "Kendi API anahtarlarım",
-      "cloud": "En kaliteli bulut (kullandıkça öde)"
+      "cloud": "Önce c0mpute ağı (daha büyük modeller)"
     },
-    "pricingNote": "Ücretsiz modeller sunucularımızda ücretsiz çalışır. Bulut modelleri sağlayıcı maliyeti + %10 ile kullandıkça ödenir ya da kendi anahtarlarınla ücretsizdir.",
+    "pricingNote": "Yapay zekânın burada ek ücreti yoktur: kendi sunucularımızda ve c0mpute ağında ya da eklersen kendi anahtarlarınla çalışır.",
     "settings": "Anahtarlar ve bakiye",
     "start": "Yardımcı pilotu başlat",
     "stop": "Durdur ve takip mesajlarını yaz",
@@ -2544,7 +2544,7 @@
     "saveKey": "Kaydet",
     "removeKey": "Kaldır",
     "walletTitle": "Kullandıkça öde bakiyesi: {balance}",
-    "walletIntro": "Yalnızca bir bulut modeli bizim anahtarlarımızla çalıştığında kullanılır: sağlayıcı maliyeti + %10. Ücretsiz modeller ve kendi anahtarların hiçbir ücret gerektirmez.",
+    "walletIntro": "Copilot artık yapay zekâ için ücret almıyor. Bunlar önceki kredin ve kullanımın.",
     "addCredit": "{amount} ekle",
     "usageWhen": "Ne zaman",
     "usageWhat": "Ne",

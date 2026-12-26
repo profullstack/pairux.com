@@ -13,10 +13,10 @@ export type CopilotRole = (typeof COPILOT_ROLES)[number];
 
 /**
  * Where the models run.
- * auto:  free self-hosted models, paid cloud (own key, else PAYG) when they fail.
- * free:  self-hosted models only; never charged.
+ * auto:  free self-hosted models, then own keys, then the c0mpute network.
+ * free:  self-hosted models only.
  * byok:  the owner's own keys first, then free models; never charged by us.
- * cloud: own key, else PAYG cloud first; free models as the fallback.
+ * cloud: own key, else the c0mpute network first; self-hosted models as the fallback.
  */
 export const COPILOT_MODES = ['auto', 'free', 'byok', 'cloud'] as const;
 export type CopilotMode = (typeof COPILOT_MODES)[number];
@@ -98,7 +98,7 @@ export interface CopilotReview {
 }
 
 export interface CopilotProviders {
-  /** e.g. "whisper (free)", "elevenlabs (pay as you go)". */
+  /** e.g. "whisper (free)", "ElevenLabs Scribe (your key)". */
   stt?: string;
   llm?: string;
 }

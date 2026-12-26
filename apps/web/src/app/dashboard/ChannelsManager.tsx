@@ -1,5 +1,6 @@
 'use client';
 
+import { BannerError, generateBanner } from '@/lib/ai/banner-client';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -96,29 +97,18 @@ export function ChannelsManager() {
     fileRef.current?.click();
   };
 
-  // Generate a properly-sized 6:1 channel banner with AI from the channel's
-  // current banner (design input) + an optional prompt.
+  // Generate a properly-sized 6:1 channel banner with AI from the channel's name
+  // and description + an optional prompt. It takes minutes.
   const onGenerateBanner = async (ch: MyChannel) => {
     setGenBanner(ch.id);
     setError(null);
     try {
-      const res = await fetch('/api/live/generate-banner', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          format: 'channel',
-          imageDataUrl: ch.banner_url ?? undefined,
-          subject: ch.name,
-          description: ch.description ?? undefined,
-          prompt: (bannerPrompt[ch.id] ?? '').trim() || undefined,
-        }),
+      const image = await generateBanner({
+        format: 'channel',
+        subject: ch.name,
+        description: ch.description ?? undefined,
+        prompt: (bannerPrompt[ch.id] ?? '').trim() || undefined,
       });
-      const b = (await res.json()) as { data?: { image?: string }; error?: string };
-      const image = b.data?.image;
-      if (!res.ok || !image) {
-        setError(b.error ?? t('bannerGenerateFailed'));
-        return;
-      }
       // Decode → normalize to exactly 1500x250 → upload as the channel banner.
       const cropped = await cropImage(dataUrlToBlob(image), 1500, 250);
       const fd = new FormData();
@@ -133,8 +123,8 @@ export function ChannelsManager() {
         return;
       }
       await load();
-    } catch {
-      setError(t('bannerFailed'));
+    } catch (failure) {
+      setError(failure instanceof BannerError ? failure.message : t('bannerFailed'));
     } finally {
       setGenBanner(null);
     }

@@ -45,6 +45,7 @@ jobs:
         run: |
           dir=/home/anthony/www/sfu.pairux.com
           scp -o BatchMode=yes apps/livekit/dev2/docker-compose.yml "$DEV2_USER@$DEV2_HOST:$dir/docker-compose.yml.new"
+          scp -o BatchMode=yes apps/livekit/dev2/landing/index.html "$DEV2_USER@$DEV2_HOST:$dir/landing/index.html.new"
           scp -o BatchMode=yes apps/livekit/dev2/deploy.sh "$DEV2_USER@$DEV2_HOST:$dir/deploy.sh"
           ssh -o BatchMode=yes "$DEV2_USER@$DEV2_HOST" "chmod 755 $dir/deploy.sh && $dir/deploy.sh"
 

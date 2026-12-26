@@ -25,6 +25,7 @@ interface Settings {
   balance: string;
 }
 interface WalletInfo {
+  balanceMicros: number;
   balance: string;
   topups: { id: string; priceUsd: number }[];
   usage: { provider: string; kind: string; charge: string; status: string; at: string }[];
@@ -306,7 +307,7 @@ export function CopilotSettings({ header }: { header: ReactNode }) {
           </div>
         )}
 
-        {wallet && (
+        {wallet && (wallet.balanceMicros > 0 || wallet.usage.length > 0) && (
           <div className={card}>
             <h2 className="flex items-center gap-2 font-semibold text-gray-900">
               <Wallet className="h-5 w-5 text-violet-600" aria-hidden="true" />

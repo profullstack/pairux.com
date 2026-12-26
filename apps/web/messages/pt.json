@@ -2399,12 +2399,12 @@
     "listensFor": "Presta atenção a",
     "mode": "Modelos",
     "modes": {
-      "auto": "Modelos gratuitos, nuvem paga como reserva",
+      "auto": "Modelos auto-hospedados, rede c0mpute como reserva",
       "free": "Somente modelos gratuitos auto-hospedados",
       "byok": "Minhas próprias chaves de API",
-      "cloud": "Nuvem de melhor qualidade (pague pelo uso)"
+      "cloud": "Rede c0mpute primeiro (modelos maiores)"
     },
-    "pricingNote": "Os modelos gratuitos rodam nos nossos servidores sem custo. Os modelos na nuvem são cobrados pelo uso, ao custo do provedor + 10%, ou gratuitos com suas próprias chaves.",
+    "pricingNote": "A IA não tem custo extra aqui: ela roda nos nossos próprios servidores e na rede c0mpute, ou com suas próprias chaves, se você as adicionar.",
     "settings": "Chaves e crédito",
     "start": "Iniciar copiloto",
     "stop": "Parar e escrever follow-ups",
@@ -2544,7 +2544,7 @@
     "saveKey": "Salvar",
     "removeKey": "Remover",
     "walletTitle": "Crédito pré-pago por uso: {balance}",
-    "walletIntro": "Usado apenas quando um modelo na nuvem roda com as nossas chaves: custo do provedor + 10%. Modelos gratuitos e suas próprias chaves não custam nada.",
+    "walletIntro": "O copiloto não cobra mais pela IA. Estes são seu crédito e uso anteriores.",
     "addCredit": "Adicionar {amount}",
     "usageWhen": "Quando",
     "usageWhat": "O quê",

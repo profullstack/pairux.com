@@ -9,14 +9,12 @@ import {
   type ScribeResult,
   type SpeakerTranscript,
   type TranslationMeter,
-  type TranslationUsage,
 } from '@profullstack/live-translate';
-import type { CopilotAccounts } from './account';
-import { chargeMicros, scribeCostMicros } from './pricing';
 import {
   Cooldowns,
   endpoint,
   providerChain,
+  stepKey,
   stepLabel,
   type ProviderContext,
   type ProviderStep,
@@ -146,42 +144,6 @@ export async function whisperTranscribe(
   return (await response.json()) as WhisperVerbose;
 }
 
-/** Bills PAYG transcription on our ElevenLabs key to the copilot room's payer. */
-class PaygSttMeter implements TranslationMeter {
-  constructor(
-    private readonly accounts: CopilotAccounts,
-    private readonly ctx: () => ProviderContext
-  ) {}
-  async require(): Promise<void> {
-    const { admin, userId } = this.ctx();
-    if (admin) return;
-    if ((await this.accounts.balanceMicros(userId)) <= 0)
-      throw new SpeechError('Copilot credit is empty.', 402);
-  }
-  async reserve(_by: string, kind: TranslationUsage, units: number): Promise<string> {
-    const { admin, userId, sessionId } = this.ctx();
-    if (admin || kind !== 'transcription') return '';
-    const cost = scribeCostMicros(units);
-    const id = await this.accounts.charge({
-      userId,
-      sessionId,
-      provider: 'elevenlabs',
-      kind: 'transcription',
-      units,
-      costMicros: cost,
-      chargeMicros: chargeMicros(cost),
-    });
-    if (!id) throw new SpeechError('Copilot credit is empty.', 402);
-    return id;
-  }
-  async commit(): Promise<void> {
-    /* charged at reserve */
-  }
-  async refund(id: string): Promise<void> {
-    if (id) await this.accounts.refund(id);
-  }
-}
-
 /** Own keys are never metered by us. */
 const UNMETERED: TranslationMeter = {
   require: () => Promise.resolve(),
@@ -198,34 +160,30 @@ const UNMETERED: TranslationMeter = {
 export class CopilotVoice {
   private readonly cooldowns = new Cooldowns();
   private readonly ownVoices = new Map<string, LiveVoice>();
-  private readonly payg: PaygSttMeter;
   /** Label of the provider that last produced a transcript. */
   current = '';
   /** Why the last phrase could not be heard, for the owner's notice. */
   problem = '';
 
   constructor(
-    private readonly accounts: CopilotAccounts,
     private readonly ctx: () => ProviderContext,
-    private readonly ours: () => LiveVoice | null,
     private readonly fetchImpl: typeof fetch = fetch
-  ) {
-    this.payg = new PaygSttMeter(accounts, ctx);
-  }
+  ) {}
 
   available(): boolean {
     return this.steps().length > 0;
   }
 
   steps(): ProviderStep[] {
-    const { mode, keys, keysLocked } = this.ctx();
+    const { mode, keys } = this.ctx();
     const own: ('elevenlabs' | 'openai')[] = [];
     if (keys.elevenlabs) own.push('elevenlabs');
     if (keys.openai) own.push('openai');
     return providerChain(mode, {
       local: Boolean(LOCAL_STT_URL()),
       own,
-      ours: !keysLocked && this.ours()?.available() ? 'elevenlabs' : null,
+      // Our own Whisper server hears for everyone without a key.
+      c0mpute: false,
     });
   }
 
@@ -253,7 +211,7 @@ export class CopilotVoice {
     const ctx = this.ctx();
     const problems: string[] = [];
     for (const step of this.steps()) {
-      const key = step.kind === 'local' ? 'local' : `${step.kind}:${step.provider}:${ctx.userId}`;
+      const key = stepKey(step, ctx.userId);
       if (this.cooldowns.down(key)) continue;
       try {
         let heard: SpeakerTranscript;
@@ -274,7 +232,7 @@ export class CopilotVoice {
           if (!reliableText(body.text ?? '', seconds)) result.words = [];
           heard = speakerTurns(result, wav);
           label = stepLabel(step, local ? 'Whisper' : 'OpenAI Whisper');
-        } else if (step.kind === 'own') {
+        } else {
           heard = await this.ownVoice(ctx.keys.elevenlabs ?? '').hear(
             bytes,
             by,
@@ -283,15 +241,6 @@ export class CopilotVoice {
             resource,
             language
           );
-          label = stepLabel(step, 'ElevenLabs Scribe');
-        } else {
-          const ours = this.ours();
-          if (!ours) continue;
-          if (!ctx.admin && (await this.accounts.balanceMicros(ctx.userId)) <= 0) {
-            problems.push('Pay-as-you-go transcription needs copilot credit.');
-            continue;
-          }
-          heard = await ours.hear(bytes, by, signal, this.payg, resource, language);
           label = stepLabel(step, 'ElevenLabs Scribe');
         }
         this.cooldowns.ok(key);

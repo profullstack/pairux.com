@@ -1,8 +1,8 @@
 /**
  * The report job: turn one finished capture into a feedback report.
  *
- * download chunks -> one recording -> audio pieces -> diarized transcript ->
- * metrics -> Claude report -> keep or delete the recording -> email the host.
+ * download chunks -> one recording -> audio pieces -> Whisper transcript ->
+ * metrics -> c0mpute report -> keep or delete the recording -> email the host.
  *
  * Driven once a minute by pg_cron through POST /api/analyses/run, which claims
  * at most one analysis at a time (claim_call_analysis). A failure is retried on
@@ -15,27 +15,19 @@ import { createEmailer } from '@profullstack/emailer';
 import {
   ANALYSIS_BUCKET,
   deleteAnalysisFiles,
-  frameTimeMs,
   groupChunksByRun,
   recordingPathFor,
   type AnalysisRow,
   type Db,
 } from './store';
 import { concatSegments, extractAudioSegments, probe } from './media';
-import { transcribeAll } from './transcribe';
+import { transcribeAll, TranscriptionUnavailableError } from './transcribe';
 import { computeMetrics } from './metrics';
-import {
-  pickEvenly,
-  writeReport,
-  ReportQuotaError,
-  ReportRefusedError,
-  type CallReport,
-} from './report';
+import { writeReport, ReportUnavailableError, type CallReport } from './report';
 
-const MAX_FRAMES_IN_REPORT = 12;
 const MAX_ATTEMPTS = 3;
-/** How long to wait before retrying when every report provider is out of budget. */
-export const QUOTA_RETRY_MS = 30 * 60 * 1000;
+/** How long to wait before retrying when speech to text or c0mpute is down. */
+export const UNAVAILABLE_RETRY_MS = 30 * 60 * 1000;
 
 /** A problem with the recording itself: retrying cannot help. */
 class NothingToAnalyseError extends Error {}
@@ -149,13 +141,10 @@ async function emailHost(db: Db, row: AnalysisRow, report: CallReport | null, fa
 export async function processAnalysis(
   db: Db,
   row: AnalysisRow,
-  deps: { openaiKey?: string; report?: typeof writeReport } = {}
+  deps: { transcribe?: typeof transcribeAll; report?: typeof writeReport } = {}
 ): Promise<'ready' | 'retry' | 'failed'> {
   const dir = await mkdtemp(join(tmpdir(), `analysis-${row.id}-`));
   try {
-    const openaiKey = deps.openaiKey ?? process.env.OPENAI_API_KEY;
-    if (!openaiKey) throw new Error('OPENAI_API_KEY is not configured');
-
     const recording = await assemble(db, row, dir);
     const { durationMs } = await probe(recording);
     if (durationMs < 5_000) throw new NothingToAnalyseError('The call was too short to analyse');
@@ -163,20 +152,11 @@ export async function processAnalysis(
     const audioDir = join(dir, 'audio');
     await mkdir(audioDir);
     const pieces = await extractAudioSegments(recording, audioDir);
-    const segments = await transcribeAll(pieces, { apiKey: openaiKey });
+    const segments = await (deps.transcribe ?? transcribeAll)(pieces);
     if (segments.length === 0)
       throw new NothingToAnalyseError('No speech was detected in the recording');
 
     const metrics = computeMetrics(segments, durationMs);
-
-    const frameNames = pickEvenly(await listNames(db, `${row.id}/frames`), MAX_FRAMES_IN_REPORT);
-    const frames = [];
-    for (const name of frameNames) {
-      frames.push({
-        atMs: frameTimeMs(name),
-        jpeg: await download(db, `${row.id}/frames/${name}`),
-      });
-    }
 
     const written = await (deps.report ?? writeReport)({
       kind: row.kind,
@@ -185,7 +165,6 @@ export async function processAnalysis(
       source: row.source,
       segments,
       metrics,
-      frames,
     });
     const report: CallReport & { generatedBy: string } = {
       ...written.report,
@@ -225,25 +204,22 @@ export async function processAnalysis(
     return 'ready';
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof ReportQuotaError) {
-      // Out of AI budget is not the recording's fault: keep everything, give
+    if (error instanceof ReportUnavailableError || error instanceof TranscriptionUnavailableError) {
+      // An AI outage is not the recording's fault: keep everything, give
       // the attempt back, and try again later (claim skips it until then).
-      console.warn(`[call-analysis] ${row.id} waiting for report budget:`, message);
+      console.warn(`[call-analysis] ${row.id} waiting for AI:`, message);
       await db
         .from('call_analyses')
         .update({
           status: 'queued',
           attempts: Math.max(0, row.attempts - 1),
-          error: `Waiting: the AI providers are out of budget (${message})`,
-          queued_at: new Date(Date.now() + QUOTA_RETRY_MS).toISOString(),
+          error: `Waiting: the AI is busy, trying again soon (${message})`,
+          queued_at: new Date(Date.now() + UNAVAILABLE_RETRY_MS).toISOString(),
         } as never)
         .eq('id', row.id);
       return 'retry';
     }
-    const permanent =
-      error instanceof NothingToAnalyseError ||
-      error instanceof ReportRefusedError ||
-      row.attempts >= MAX_ATTEMPTS;
+    const permanent = error instanceof NothingToAnalyseError || row.attempts >= MAX_ATTEMPTS;
     console.error(`[call-analysis] ${row.id} failed (attempt ${String(row.attempts)}):`, message);
     await db
       .from('call_analyses')

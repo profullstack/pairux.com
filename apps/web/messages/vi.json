@@ -2399,12 +2399,12 @@
     "listensFor": "Chú ý đến",
     "mode": "Mô hình",
     "modes": {
-      "auto": "Mô hình miễn phí, đám mây trả phí làm dự phòng",
+      "auto": "Mô hình tự lưu trữ, mạng c0mpute làm dự phòng",
       "free": "Chỉ mô hình miễn phí tự lưu trữ",
       "byok": "Khóa API của riêng tôi",
-      "cloud": "Đám mây chất lượng tốt nhất (trả theo mức dùng)"
+      "cloud": "Ưu tiên mạng c0mpute (mô hình lớn hơn)"
     },
-    "pricingNote": "Mô hình miễn phí chạy trên máy chủ của chúng tôi, không tốn phí. Mô hình đám mây trả theo mức dùng với giá nhà cung cấp + 10%, hoặc miễn phí với khóa của riêng bạn.",
+    "pricingNote": "AI ở đây không tốn thêm phí: chạy trên máy chủ của chúng tôi và trên mạng c0mpute, hoặc bằng khóa của riêng bạn nếu bạn thêm vào.",
     "settings": "Khóa và số dư",
     "start": "Bắt đầu trợ lý",
     "stop": "Dừng và soạn nội dung theo dõi",
@@ -2544,7 +2544,7 @@
     "saveKey": "Lưu",
     "removeKey": "Xóa",
     "walletTitle": "Số dư trả theo mức dùng: {balance}",
-    "walletIntro": "Chỉ dùng khi mô hình đám mây chạy bằng khóa của chúng tôi: giá nhà cung cấp + 10%. Mô hình miễn phí và khóa của riêng bạn không tốn gì.",
+    "walletIntro": "Copilot không còn tính phí AI. Đây là số dư và mức sử dụng trước đây của bạn.",
     "addCredit": "Nạp {amount}",
     "usageWhen": "Thời gian",
     "usageWhat": "Nội dung",

@@ -1,12 +1,12 @@
 import { errorResponse, successResponse } from '@/lib/api';
 import { copilotError, runtimeOrThrow } from '@/lib/copilot/http';
-import { COPILOT_MARKUP, COPILOT_TOPUPS, formatUsd } from '@/lib/copilot/pricing';
+import { COPILOT_MARKUP, formatUsd } from '@/lib/copilot/pricing';
 import { requestUser } from '@/lib/request-user';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-// GET /api/copilot/wallet — pay-as-you-go balance, top-ups on offer and the
+// GET /api/copilot/wallet — pay-as-you-go balance and the
 // latest charges (provider cost + 10%).
 export async function GET(request: Request) {
   try {
@@ -21,7 +21,8 @@ export async function GET(request: Request) {
       balanceMicros: balance,
       balance: formatUsd(balance),
       markup: COPILOT_MARKUP,
-      topups: COPILOT_TOPUPS,
+      // Nothing is charged any more (the copilot runs on free models), so no credit is sold.
+      topups: [],
       usage: usage.map((row) => ({
         sessionId: row.session_id,
         provider: row.provider,

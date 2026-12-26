@@ -2,17 +2,18 @@ import type { CopilotMode } from '@pairux/meeting-copilot/types';
 import type { CopilotKeys } from './account';
 
 /**
- * Free self-hosted models first; paid cloud providers as the fallback or, by
- * the owner's choice, the override (plans/MEETING-COPILOT.md §4).
+ * Free self-hosted models first; the c0mpute network or the owner's own keys as
+ * the fallback or, by the owner's choice, the override (plans/MEETING-COPILOT.md §4).
  *
  *   local:     our self-hosted open-source model (free)
  *   own:       the owner's own key (BYOK, never charged by us)
- *   ours:      our cloud key, pay as you go at cost + 10% (free for admins)
+ *   c0mpute:   larger open models on the c0mpute network (free). We hold no paid
+ *              provider keys: nothing here ever calls OpenAI or Claude for us.
  */
 export type ProviderStep =
   | { kind: 'local' }
   | { kind: 'own'; provider: 'anthropic' | 'openai' | 'elevenlabs' }
-  | { kind: 'ours'; provider: 'anthropic' | 'elevenlabs' };
+  | { kind: 'c0mpute' };
 
 export interface ProviderContext {
   userId: string;
@@ -21,7 +22,7 @@ export interface ProviderContext {
   keys: CopilotKeys;
   /**
    * The owner has own keys saved but they are not unlocked for this meeting:
-   * free models only, never our paid provider in their place.
+   * self-hosted models only, never the network in their place.
    */
   keysLocked?: boolean;
   admin: boolean;
@@ -35,30 +36,34 @@ export function providerChain(
     local: boolean;
     /** The owner's own keys usable for this capability, in preference order. */
     own: ('anthropic' | 'openai' | 'elevenlabs')[];
-    /** Our paid provider for this capability, when its key is configured. */
-    ours: 'anthropic' | 'elevenlabs' | null;
+    /** Can the c0mpute network do this, and is it configured? */
+    c0mpute: boolean;
   }
 ): ProviderStep[] {
   const local: ProviderStep[] = options.local ? [{ kind: 'local' }] : [];
   const own: ProviderStep[] = options.own.map((provider) => ({ kind: 'own', provider }));
-  const ours: ProviderStep[] = options.ours ? [{ kind: 'ours', provider: options.ours }] : [];
+  const network: ProviderStep[] = options.c0mpute ? [{ kind: 'c0mpute' }] : [];
   switch (mode) {
     case 'free':
       return local;
     case 'byok':
       return [...own, ...local];
     case 'cloud':
-      return [...own, ...ours, ...local];
+      return [...own, ...network, ...local];
     case 'auto':
-      return [...local, ...own, ...ours];
+      return [...local, ...own, ...network];
   }
 }
+
+/** A provider's cooldown key: shared for ours, per owner for their own keys. */
+export const stepKey = (step: ProviderStep, userId: string): string =>
+  step.kind === 'own' ? `own:${step.provider}:${userId}` : step.kind;
 
 /** How a provider is named to the owner. */
 export function stepLabel(step: ProviderStep, detail: string): string {
   if (step.kind === 'local') return `${detail} (free, self-hosted)`;
   if (step.kind === 'own') return `${detail} (your key)`;
-  return `${detail} (pay as you go)`;
+  return `${detail} (free, c0mpute)`;
 }
 
 /**

@@ -10,7 +10,7 @@ export type AiProviderConfig =
   | ({ readonly kind: 'c0mpute' } & C0mputeProviderOptions);
 
 /**
- * Build the configured provider. `anthropic` covers both managed keys and BYOK.
+ * Build the configured provider. `anthropic` is for the user's own key (BYOK) only.
  * There is deliberately no default: transcripts are private, and which service
  * reads them (including c0mpute's peer nodes) is an explicit choice.
  */

@@ -2399,12 +2399,12 @@
     "listensFor": "Lyssnar efter",
     "mode": "Modeller",
     "modes": {
-      "auto": "Gratis modeller, betalt moln som reserv",
+      "auto": "Egenhostade modeller, c0mpute-nätverket som reserv",
       "free": "Endast gratis egenhostade modeller",
       "byok": "Mina egna API-nycklar",
-      "cloud": "Moln med bäst kvalitet (betala per användning)"
+      "cloud": "c0mpute-nätverket först (större modeller)"
     },
-    "pricingNote": "Gratis modeller körs kostnadsfritt på våra servrar. Molnmodeller betalas per användning till leverantörens kostnad + 10 %, eller gratis med dina egna nycklar.",
+    "pricingNote": "AI kostar inget extra här: den körs på våra egna servrar och på c0mpute-nätverket, eller med dina egna nycklar om du lägger till dem.",
     "settings": "Nycklar och saldo",
     "start": "Starta copilot",
     "stop": "Stoppa och skriv uppföljningar",
@@ -2544,7 +2544,7 @@
     "saveKey": "Spara",
     "removeKey": "Ta bort",
     "walletTitle": "Saldo för betalning per användning: {balance}",
-    "walletIntro": "Används bara när en molnmodell körs med våra nycklar: leverantörens kostnad + 10 %. Gratis modeller och dina egna nycklar kostar ingenting.",
+    "walletIntro": "Copiloten tar inte längre betalt för AI. Det här är din tidigare kredit och användning.",
     "addCredit": "Lägg till {amount}",
     "usageWhen": "När",
     "usageWhat": "Vad",

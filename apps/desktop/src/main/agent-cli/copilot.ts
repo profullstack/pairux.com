@@ -75,8 +75,8 @@ A meeting is a session id, a 6-character join code or a meeting URL. Left out,
 it is the session of the agent this CLI joined with \`pairux join\`.
 
 Roles: ${COPILOT_ROLES.join(', ')}
-Modes: auto (free models, paid cloud when they fail), free (never charged),
-       byok (your own keys first), cloud (own key, else pay as you go, first)`;
+Modes: auto (free models, c0mpute when they fail), free (never charged),
+       byok (your own keys first), cloud (own key, else c0mpute, first)`;
 
 // ---------------------------------------------------------------------------
 // Meeting references

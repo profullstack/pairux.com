@@ -1,12 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { z } from 'zod/v4';
-import type { CopilotAccounts } from './account';
-import { chargeMicros, claudeCostMicros } from './pricing';
+import { c0mputeConfigured, c0mputeJson, extractJson } from '@/lib/ai/c0mpute';
 import {
   Cooldowns,
   endpoint,
   providerChain,
+  stepKey,
   stepLabel,
   type ProviderContext,
   type ProviderStep,
@@ -15,8 +15,8 @@ import {
 /** Free default: an open model behind Ollama's OpenAI-compatible API. */
 const LOCAL_LLM_URL = () => endpoint(process.env.COPILOT_LLM_URL, 'http://127.0.0.1:11434/v1');
 const LOCAL_LLM_MODEL = () => process.env.COPILOT_LLM_MODEL ?? 'qwen2.5:7b';
-/** Paid cloud model (ours on PAYG, or the owner's Anthropic key). */
-export const COPILOT_CLOUD_MODEL = process.env.COPILOT_CLOUD_MODEL ?? 'claude-opus-5-5';
+/** The model used with the owner's own Anthropic key. */
+const OWN_ANTHROPIC_MODEL = process.env.COPILOT_CLOUD_MODEL ?? 'claude-opus-5-5';
 const OPENAI_MODEL = process.env.COPILOT_OPENAI_MODEL ?? 'gpt-5.4';
 
 export interface LlmRequest<T> {
@@ -64,24 +64,11 @@ export function boundSchema(
   return node;
 }
 
-/** Pull the JSON object out of a chat reply (models sometimes fence it). */
-export function extractJson(text: string): unknown {
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
-  const body = (fenced?.[1] ?? text).trim();
-  const start = body.indexOf('{');
-  const end = body.lastIndexOf('}');
-  if (start < 0 || end < start) throw new Error('The model did not answer with JSON.');
-  return JSON.parse(body.slice(start, end + 1)) as unknown;
-}
-
 export class CopilotLlm {
   private readonly cooldowns = new Cooldowns();
   private readonly clients = new Map<string, Anthropic>();
 
-  constructor(
-    private readonly accounts: CopilotAccounts,
-    private readonly fetchImpl: typeof fetch = fetch
-  ) {}
+  constructor(private readonly fetchImpl: typeof fetch = fetch) {}
 
   steps(ctx: ProviderContext): ProviderStep[] {
     const own: ('anthropic' | 'openai')[] = [];
@@ -90,16 +77,15 @@ export class CopilotLlm {
     return providerChain(ctx.mode, {
       local: Boolean(LOCAL_LLM_URL()),
       own,
-      ours: process.env.ANTHROPIC_API_KEY && !ctx.keysLocked ? 'anthropic' : null,
+      c0mpute: c0mputeConfigured() && !ctx.keysLocked,
     });
   }
 
-  private anthropic(key: string | undefined): Anthropic {
-    const id = key ?? 'ours';
-    let client = this.clients.get(id);
+  private anthropic(key: string): Anthropic {
+    let client = this.clients.get(key);
     if (!client) {
-      client = key ? new Anthropic({ apiKey: key }) : new Anthropic();
-      this.clients.set(id, client);
+      client = new Anthropic({ apiKey: key });
+      this.clients.set(key, client);
     }
     return client;
   }
@@ -107,17 +93,9 @@ export class CopilotLlm {
   async run<T>(ctx: ProviderContext, request: LlmRequest<T>): Promise<LlmResult<T>> {
     const problems: string[] = [];
     for (const step of this.steps(ctx)) {
-      const key = step.kind === 'local' ? 'local' : `${step.kind}:${step.provider}:${ctx.userId}`;
+      const key = stepKey(step, ctx.userId);
       if (this.cooldowns.down(key)) continue;
       try {
-        if (
-          step.kind === 'ours' &&
-          !ctx.admin &&
-          (await this.accounts.balanceMicros(ctx.userId)) <= 0
-        ) {
-          problems.push('Pay-as-you-go AI needs copilot credit.');
-          continue;
-        }
         const result = await this.call(ctx, step, request);
         this.cooldowns.ok(key);
         return result;
@@ -155,6 +133,18 @@ export class CopilotLlm {
       });
       return { data, provider: stepLabel(step, model) };
     }
+    if (step.kind === 'c0mpute') {
+      const { value, model } = await c0mputeJson({
+        system: request.system,
+        user: request.prompt,
+        shape: `(JSON schema) ${JSON.stringify(boundSchema(z.toJSONSchema(request.schema)))}`,
+        schema: request.schema,
+        maxTokens: request.maxTokens ?? 2000,
+        timeoutMs: request.localTimeoutMs ?? 45_000,
+        fetchImpl: this.fetchImpl,
+      });
+      return { data: value, provider: stepLabel(step, model) };
+    }
     if (step.provider === 'openai') {
       const data = await this.openAiCompatible(request, {
         url: 'https://api.openai.com/v1',
@@ -164,11 +154,10 @@ export class CopilotLlm {
       });
       return { data, provider: stepLabel(step, OPENAI_MODEL) };
     }
-    // Claude: the owner's key, or ours on pay as you go.
-    const own = step.kind === 'own';
-    const response = await this.anthropic(own ? ctx.keys.anthropic : undefined).beta.messages.parse(
+    // Claude, only ever on the owner's own key.
+    const response = await this.anthropic(ctx.keys.anthropic ?? '').beta.messages.parse(
       {
-        model: COPILOT_CLOUD_MODEL,
+        model: OWN_ANTHROPIC_MODEL,
         max_tokens: request.maxTokens ?? 4000,
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
@@ -178,22 +167,6 @@ export class CopilotLlm {
       },
       { timeout: 45_000, maxRetries: 1 }
     );
-    if (!own && !ctx.admin) {
-      const cost = claudeCostMicros(
-        response.model,
-        response.usage.input_tokens,
-        response.usage.output_tokens
-      );
-      await this.accounts.charge({
-        userId: ctx.userId,
-        sessionId: ctx.sessionId,
-        provider: `anthropic:${response.model}`,
-        kind: 'llm',
-        units: response.usage.input_tokens + response.usage.output_tokens,
-        costMicros: cost,
-        chargeMicros: chargeMicros(cost),
-      });
-    }
     if (response.stop_reason === 'refusal') throw new Error('The model declined this request.');
     const parsed = response.parsed_output;
     if (!parsed) throw new Error('The model returned no structured output.');

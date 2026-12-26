@@ -1,8 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any */
-import { LiveVoice } from '@profullstack/live-translate';
 import type { CopilotMode, CopilotRole, CopilotState } from '@pairux/meeting-copilot/types';
 import { serviceClient } from '@/lib/supabase/service';
-import { translationRuntime } from '@/lib/translation/server';
 import { CopilotAccounts } from './account';
 import { CopilotAgent, writeFollowUps, writeReview } from './agent';
 import { lockCopilotKeys, unlockCopilotKeys } from './keys';
@@ -23,26 +21,13 @@ export class CopilotBusyError extends Error {}
 export class CopilotRuntime {
   readonly accounts = new CopilotAccounts();
   readonly store = new CopilotStore();
-  readonly llm = new CopilotLlm(this.accounts);
+  readonly llm = new CopilotLlm();
   private readonly meetings = new Map<string, CopilotMeeting>();
   private readonly contexts = new Map<string, ProviderContext>();
   private readonly starting = new Map<string, Promise<CopilotAgent>>();
   private sweeper: ReturnType<typeof setInterval> | null = null;
-  private ownVoice: LiveVoice | null = null;
 
   constructor(private readonly db: any = serviceClient()) {}
-
-  /** Our ElevenLabs voice for pay-as-you-go transcription (shared with translation when it runs). */
-  private oursVoice(): LiveVoice | null {
-    const shared = translationRuntime()?.voice;
-    if (shared) return shared;
-    if (!process.env.ELEVENLABS_API_KEY) return null;
-    this.ownVoice ??= new LiveVoice({
-      apiKey: process.env.ELEVENLABS_API_KEY,
-      tokenPrefix: 'pxc_',
-    });
-    return this.ownVoice;
-  }
 
   async context(sessionId: string, userId: string, mode: CopilotMode): Promise<ProviderContext> {
     const [settings, admin] = await Promise.all([
@@ -81,11 +66,7 @@ export class CopilotRuntime {
         throw new CopilotBusyError(
           'The copilot is busy in too many meetings right now. Try again in a few minutes.'
         );
-      const voice = new CopilotVoice(
-        this.accounts,
-        () => this.payerContext(sessionId),
-        () => this.oursVoice()
-      );
+      const voice = new CopilotVoice(() => this.payerContext(sessionId));
       meeting = new CopilotMeeting(sessionId, voice, payer);
       this.meetings.set(sessionId, meeting);
     }

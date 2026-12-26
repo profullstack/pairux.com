@@ -2399,12 +2399,12 @@
     "listensFor": "Achtet auf",
     "mode": "Modelle",
     "modes": {
-      "auto": "Kostenlose Modelle, bezahlte Cloud als Fallback",
+      "auto": "Selbst gehostete Modelle, c0mpute-Netzwerk als Fallback",
       "free": "Nur kostenlose selbst gehostete Modelle",
       "byok": "Meine eigenen API-Schlüssel",
-      "cloud": "Beste Qualität aus der Cloud (nutzungsbasiert)"
+      "cloud": "c0mpute-Netzwerk zuerst (größere Modelle)"
     },
-    "pricingNote": "Kostenlose Modelle laufen ohne Kosten auf unseren Servern. Cloud-Modelle werden nutzungsbasiert zum Anbieterpreis + 10 % abgerechnet oder sind mit deinen eigenen Schlüsseln kostenlos.",
+    "pricingNote": "KI kostet hier nichts extra: Sie läuft auf unseren eigenen Servern und im c0mpute-Netzwerk oder über deine eigenen Schlüssel, wenn du welche hinzufügst.",
     "settings": "Schlüssel und Guthaben",
     "start": "Copilot starten",
     "stop": "Stoppen und Follow-ups schreiben",
@@ -2544,7 +2544,7 @@
     "saveKey": "Speichern",
     "removeKey": "Entfernen",
     "walletTitle": "Nutzungsbasiertes Guthaben: {balance}",
-    "walletIntro": "Wird nur genutzt, wenn ein Cloud-Modell über unsere Schlüssel läuft: Anbieterpreis + 10 %. Kostenlose Modelle und deine eigenen Schlüssel kosten nichts.",
+    "walletIntro": "Der Copilot berechnet nichts mehr für KI. Das ist dein früheres Guthaben und deine frühere Nutzung.",
     "addCredit": "{amount} aufladen",
     "usageWhen": "Wann",
     "usageWhat": "Was",

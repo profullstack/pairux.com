@@ -2399,12 +2399,12 @@
     "listensFor": "关注重点",
     "mode": "模型",
     "modes": {
-      "auto": "免费模型，付费云端作为后备",
+      "auto": "自托管模型，c0mpute 网络作为后备",
       "free": "仅使用免费的自托管模型",
       "byok": "我自己的 API 密钥",
-      "cloud": "最佳质量云端（按用量付费）"
+      "cloud": "优先使用 c0mpute 网络（更大的模型）"
     },
-    "pricingNote": "免费模型在我们的服务器上运行，不收费。云端模型按用量付费，价格为服务商成本 + 10%；使用你自己的密钥则免费。",
+    "pricingNote": "这里的 AI 不额外收费：它运行在我们自己的服务器和 c0mpute 网络上；如果你添加了自己的密钥，则使用你的密钥。",
     "settings": "密钥和余额",
     "start": "启动副驾驶",
     "stop": "停止并撰写跟进",
@@ -2544,7 +2544,7 @@
     "saveKey": "保存",
     "removeKey": "移除",
     "walletTitle": "按用量付费余额：{balance}",
-    "walletIntro": "仅在云端模型使用我们的密钥运行时扣费：服务商成本 + 10%。免费模型和你自己的密钥不产生任何费用。",
+    "walletIntro": "Copilot 不再对 AI 收费。这是你之前的余额和用量。",
     "addCredit": "充值 {amount}",
     "usageWhen": "时间",
     "usageWhat": "项目",

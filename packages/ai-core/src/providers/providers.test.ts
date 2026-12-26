@@ -141,7 +141,7 @@ describe('c0mpute provider (opt-in)', () => {
     };
     const provider = createProvider({ kind: 'c0mpute', apiKey: 'ik_live_x', fetchImpl });
     expect(provider.kind).toBe('c0mpute');
-    expect(provider.model).toBe('huihui_ai/qwen3.5-abliterated:9b');
+    expect(provider.model).toBe('eriktonon/qwen3.8-uncensored:9b');
     const note = await provider.summarizeSession(input);
     expect(note.topics).toEqual(['release']);
     expect(calls[0]?.url).toBe('https://infernetprotocol.com/v1/chat/completions');

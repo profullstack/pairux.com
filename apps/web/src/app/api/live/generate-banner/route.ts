@@ -1,176 +1,108 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any */
 import { createClient, getAuthenticatedUser } from '@/lib/supabase/server';
 import { successResponse, errorResponse, handleApiError } from '@/lib/api';
+import { c0mputeConfigured, c0mputeHeaders, c0mputeUrl } from '@/lib/ai/c0mpute';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
 /**
- * POST /api/live/generate-banner
+ * Banners are drawn on the c0mpute network. One takes minutes, not seconds, so
+ * this is a job: POST starts it and answers 202 { jobId }, then
+ * GET ?job=<id> answers 202 { status, etaSeconds } while it is drawn and
+ * 200 { image } (a PNG data URL) once. The client cover-crops it to the target
+ * size (16:9 live thumbnail / 6:1 channel header).
  *
- * Generates a banner with an OpenAI image model (gpt-image-2.5-sunburst by default,
- * OPENAI_IMAGE_MODEL overrides; quality=high),
- * using the current banner as design input. Returns a PNG data URL; the client
- * cover-crops it to the target size (16:9 live thumbnail / 6:1 channel header).
- *
- * Body: { imageDataUrl?: string (current banner, data: or http URL),
- *         subject?: string, description?: string, prompt?: string,
+ * Body: { subject?: string, description?: string, prompt?: string,
  *         format?: 'live' | 'channel' }
+ * The network draws from text only, so the current banner is not an input.
  */
 type Format = 'live' | 'channel';
-interface FormatSpec {
-  w: number;
-  h: number;
-  label: string;
-}
-const FORMATS: Record<Format, FormatSpec> = {
-  live: {
-    w: 1280,
-    h: 720,
-    label: 'a 16:9 (widescreen) cover thumbnail for a live developer stream',
-  },
-  channel: {
-    w: 1500,
-    h: 250,
-    label: 'a 6:1 ultra-wide channel header banner (like a YouTube channel art strip)',
-  },
+const FORMATS: Record<Format, string> = {
+  live: 'Widescreen cover image for a live developer stream',
+  channel: 'Ultra-wide channel header banner, key subject in the horizontal center band',
 };
 
 interface Body {
-  imageDataUrl?: string;
   subject?: string;
   description?: string;
   prompt?: string;
   format?: Format;
 }
 
-function buildPrompt(
-  fmt: FormatSpec,
-  subject?: string,
-  description?: string,
-  custom?: string
-): string {
-  const title = (subject ?? '').trim() || 'a live coding / pair-programming session';
-  const ctx = (description ?? '').trim();
-  const wish = (custom ?? '').trim().slice(0, 500);
+function buildPrompt(body: Body): string {
+  const title = (body.subject ?? '').trim().slice(0, 200) || 'a live coding session';
+  const about = (body.description ?? '').trim().slice(0, 500);
+  const wish = (body.prompt ?? '').trim().slice(0, 500);
   return [
-    `Design ${fmt.label} on PairUX, composed for a ${String(fmt.w)}x${String(fmt.h)} frame.`,
-    `Compose the key subject in the horizontal center band so it survives a wide crop.`,
-    `Name/title: "${title}".`,
-    ctx ? `Context: ${ctx}.` : '',
-    wish ? `The user's specific request (prioritize this): ${wish}.` : '',
-    `Use the provided image as design inspiration for palette and mood.`,
-    `Bold, modern, high-contrast, professional. Keep any text minimal and clearly legible. No watermarks.`,
+    `${FORMATS[body.format === 'channel' ? 'channel' : 'live']}.`,
+    wish ? `${wish}.` : '',
+    `Theme: ${title}.`,
+    about ? `Context: ${about}.` : '',
+    'Bold, modern, high-contrast, professional illustration. No text, no letters, no watermarks.',
   ]
     .filter(Boolean)
     .join(' ');
 }
 
-/** Resolve a data: or http(s) image reference to raw bytes + mime. */
-async function fetchImageBytes(ref: string): Promise<{ bytes: Uint8Array; mime: string } | null> {
-  try {
-    const m = /^data:([^;]+);base64,(.*)$/s.exec(ref);
-    if (m) {
-      return {
-        bytes: new Uint8Array(Buffer.from(m[2] ?? '', 'base64')),
-        mime: m[1] ?? 'image/png',
-      };
-    }
-    if (/^https?:\/\//.test(ref)) {
-      const res = await fetch(ref);
-      if (!res.ok) return null;
-      const buf = Buffer.from(await res.arrayBuffer());
-      return { bytes: new Uint8Array(buf), mime: res.headers.get('content-type') ?? 'image/jpeg' };
-    }
-  } catch {
-    /* fall through */
-  }
+const JOB_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+async function refusal(res: Response, what: string): Promise<Response> {
+  const body = (await res.json().catch(() => ({}))) as {
+    error?: string | { message?: string };
+  };
+  const detail = typeof body.error === 'string' ? body.error : body.error?.message;
+  console.error(`[generate-banner] c0mpute ${what} ${String(res.status)}:`, detail);
+  return errorResponse(
+    `Could not generate a banner. ${detail ?? 'Please try again later.'}`,
+    res.status === 404 ? 404 : 502
+  );
+}
+
+async function guard(): Promise<Response | null> {
+  const supabase = await createClient();
+  const { user, error } = await getAuthenticatedUser(supabase);
+  if (error || !user) return errorResponse('Authentication required', 401);
+  if (!c0mputeConfigured()) return errorResponse('Banner generation is not configured', 503);
   return null;
-}
-
-// gpt-image-1 shuts down 2026-10-23; sunburst is OpenAI's listed replacement.
-const DEFAULT_IMAGE_MODEL = 'gpt-image-2.5-sunburst';
-
-function imageModel(): string {
-  return process.env.OPENAI_IMAGE_MODEL ?? DEFAULT_IMAGE_MODEL;
-}
-
-async function generateWithOpenAI(
-  apiKey: string,
-  prompt: string,
-  input: { bytes: Uint8Array; mime: string } | null
-): Promise<string> {
-  let res: Response;
-  if (input) {
-    // Image edit — uses the current banner as the basis.
-    const form = new FormData();
-    form.append('model', imageModel());
-    form.append('prompt', prompt);
-    form.append('size', '1536x1024');
-    form.append('quality', 'high');
-    form.append('n', '1');
-    const ext = input.mime.includes('png') ? 'png' : input.mime.includes('webp') ? 'webp' : 'jpg';
-    const ab = input.bytes.buffer.slice(
-      input.bytes.byteOffset,
-      input.bytes.byteOffset + input.bytes.byteLength
-    ) as ArrayBuffer;
-    form.append('image', new Blob([ab], { type: input.mime }), `banner.${ext}`);
-    res = await fetch('https://api.openai.com/v1/images/edits', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-    });
-  } else {
-    res = await fetch('https://api.openai.com/v1/images/generations', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: imageModel(),
-        prompt,
-        size: '1536x1024',
-        quality: 'high',
-        n: 1,
-      }),
-    });
-  }
-  if (!res.ok) {
-    const t = await res.text();
-    throw new Error(`OpenAI ${String(res.status)}: ${t.slice(0, 300)}`);
-  }
-  const json: any = await res.json();
-  const b64: string | undefined = json?.data?.[0]?.b64_json;
-  if (!b64) throw new Error('OpenAI returned no image');
-  return `data:image/png;base64,${b64}`;
 }
 
 export async function POST(request: Request) {
   try {
-    const supabase = await createClient();
-    const { user, error: authError } = await getAuthenticatedUser(supabase);
-    if (authError || !user) {
-      return errorResponse('Authentication required', 401);
-    }
-
+    const denied = await guard();
+    if (denied) return denied;
     const body = (await request.json().catch(() => ({}))) as Body;
-    const fmt = FORMATS[body.format === 'channel' ? 'channel' : 'live'];
-    const prompt = buildPrompt(fmt, body.subject, body.description, body.prompt);
-    const input = body.imageDataUrl ? await fetchImageBytes(body.imageDataUrl) : null;
+    const res = await fetch(`${c0mputeUrl()}/api/chat/image`, {
+      method: 'POST',
+      headers: c0mputeHeaders(),
+      body: JSON.stringify({ prompt: buildPrompt(body), size: 'landscape' }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) return await refusal(res, 'start');
+    const { id } = (await res.json()) as { id?: string };
+    if (!id || !JOB_ID.test(id)) return errorResponse('Could not start the banner job', 502);
+    return successResponse({ jobId: id, status: 'pending' }, 202);
+  } catch (error) {
+    return handleApiError(error);
+  }
+}
 
-    const openaiKey = process.env.OPENAI_API_KEY;
-    if (!openaiKey) {
-      return errorResponse('Banner generation is not configured', 503);
+export async function GET(request: Request) {
+  try {
+    const denied = await guard();
+    if (denied) return denied;
+    const job = new URL(request.url).searchParams.get('job') ?? '';
+    if (!JOB_ID.test(job)) return errorResponse('Unknown banner job', 400);
+    const res = await fetch(`${c0mputeUrl()}/api/chat/image/${job}`, {
+      headers: c0mputeHeaders(),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (res.status === 202) {
+      const state = (await res.json().catch(() => ({}))) as { eta_s?: number };
+      return successResponse({ status: 'pending', etaSeconds: state.eta_s ?? null }, 202);
     }
-
-    try {
-      const image = await generateWithOpenAI(openaiKey, prompt, input);
-      return successResponse({ image, source: 'openai' });
-    } catch (e) {
-      console.error('[generate-banner] OpenAI failed:', e);
-      return errorResponse(
-        `Could not generate a banner. ${e instanceof Error ? e.message : String(e)}`,
-        502
-      );
-    }
+    if (!res.ok) return await refusal(res, 'job');
+    const png = Buffer.from(await res.arrayBuffer()).toString('base64');
+    return successResponse({ image: `data:image/png;base64,${png}`, source: 'c0mpute' });
   } catch (error) {
     return handleApiError(error);
   }

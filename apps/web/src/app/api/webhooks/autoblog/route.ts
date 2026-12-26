@@ -59,7 +59,6 @@ export async function POST(req: NextRequest) {
       ...(integration.min_quality_score != null
         ? { minQualityScore: integration.min_quality_score }
         : {}),
-      ...(process.env.ANTHROPIC_API_KEY ? { anthropicApiKey: process.env.ANTHROPIC_API_KEY } : {}),
     }
   );
   if (!gate.ok) {

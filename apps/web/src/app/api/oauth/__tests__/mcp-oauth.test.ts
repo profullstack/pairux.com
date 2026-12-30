@@ -1,4 +1,4 @@
-// OAuth 2.1 for the MCP server at /api/v1/mcp (lib/mcp-oauth.ts): discovery,
+// OAuth 2.1 for the MCP server at /mcp (lib/mcp-oauth.ts): discovery,
 // dynamic client registration, the consent POST, PKCE code exchange, refresh
 // rotation, revoke, and the MCP route itself (401 + WWW-Authenticate, OAuth
 // token works, an existing `pairux login` CLI token still works).
@@ -108,7 +108,7 @@ const { GET: listGrants, DELETE: dropGrant } = await import('../grants/route');
 const { POST: revoke } = await import('../revoke/route');
 const { GET: resourceMeta } = await import('@/app/.well-known/oauth-protected-resource/route');
 const { GET: asMeta } = await import('@/app/.well-known/oauth-authorization-server/route');
-const mcp = await import('@/app/api/v1/mcp/route');
+const mcp = await import('@/app/mcp/route');
 const oauth = await import('@/lib/mcp-oauth');
 
 const O = 'https://pairux.com';
@@ -157,7 +157,7 @@ const req = (client_id: string, challenge: string, redirect = CLAUDE) => ({
   code_challenge: challenge,
   code_challenge_method: 'S256',
   state: 'xyz',
-  resource: `${O}/api/v1/mcp`,
+  resource: `${O}/mcp`,
 });
 
 async function authorize(clientId: string, challenge: string, redirect = CLAUDE) {
@@ -188,7 +188,7 @@ async function fullToken(redirect = CLAUDE) {
 }
 
 const rpc = (method: string, auth?: string, id = 1) =>
-  new Request(`${O}/api/v1/mcp`, {
+  new Request(`${O}/mcp`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -224,7 +224,7 @@ beforeEach(() => {
 describe('discovery', () => {
   it('protected-resource metadata names the MCP URL exactly and this site as the AS', async () => {
     const r = await resourceMeta().json();
-    expect(r.resource).toBe(`${O}/api/v1/mcp`);
+    expect(r.resource).toBe(`${O}/mcp`);
     expect(r.authorization_servers[0]).toBe(O);
   });
   it('authorization-server metadata advertises DCR, S256, code, refresh and public clients', async () => {
@@ -454,12 +454,12 @@ describe('token endpoint', () => {
   });
 });
 
-describe('/api/v1/mcp', () => {
+describe('/mcp', () => {
   it('unauthenticated -> 401 with WWW-Authenticate resource_metadata', async () => {
     const res = await mcp.POST(rpc('initialize'));
     expect(res.status).toBe(401);
     expect(res.headers.get('www-authenticate')).toContain(
-      `resource_metadata="${O}/.well-known/oauth-protected-resource"`
+      `resource_metadata="${O}/.well-known/oauth-protected-resource/mcp"`
     );
   });
   it('a bad or expired OAuth token -> 401', async () => {
@@ -504,7 +504,7 @@ describe('/api/v1/mcp', () => {
     ).toBeNull();
   });
   it('GET without a credential is also 401 with resource_metadata', async () => {
-    const res = await mcp.GET(new Request(`${O}/api/v1/mcp`));
+    const res = await mcp.GET(new Request(`${O}/mcp`));
     expect(res.status).toBe(401);
     expect(res.headers.get('www-authenticate')).toContain('resource_metadata=');
   });
@@ -512,5 +512,26 @@ describe('/api/v1/mcp', () => {
     const { t } = await fullToken();
     const body = await rpcResult(await mcp.POST(rpc('initialize', t.access_token)));
     expect(body.result.serverInfo.name).toBe('pairux');
+  });
+});
+
+describe('the old address, /api/v1/mcp', () => {
+  it('still answers and names itself as the resource', async () => {
+    const { POST } = await import('@/app/api/v1/mcp/route');
+    const { GET } = await import('@/app/api/oauth/legacy-mcp-resource/route');
+    const { siteOrigin } = await import('@/lib/mcp-oauth');
+    const url = `${siteOrigin()}/api/v1/mcp`;
+    const res = await POST(
+      new Request(url, {
+        method: 'POST',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize' }),
+      }) as never
+    );
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toContain(
+      `${siteOrigin()}/.well-known/oauth-protected-resource/api/v1/mcp"`
+    );
+    const meta = (await GET().json()) as { resource: string };
+    expect(meta.resource).toBe(url);
   });
 });

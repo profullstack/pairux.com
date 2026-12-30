@@ -17,14 +17,14 @@ import { POST } from './route';
 
 const rpc = (body: object, auth = 'Bearer pux_at_test') =>
   POST(
-    new Request('https://pairux.com/api/v1/mcp', {
+    new Request('https://pairux.com/mcp', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: auth },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, ...body }),
     })
   );
 
-describe('POST /api/v1/mcp', () => {
+describe('POST /mcp', () => {
   it('lists the go-live tools', async () => {
     const res = await rpc({ method: 'tools/list' });
     const body = (await res.json()) as { result: { tools: { name: string }[] } };

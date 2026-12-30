@@ -6,7 +6,7 @@ import { serviceClient } from '@/lib/supabase/service';
 export const oauthDb = (): SupabaseClient => serviceClient() as unknown as SupabaseClient;
 
 /**
- * OAuth 2.1 authorization server for the MCP resource at /api/v1/mcp, per the
+ * OAuth 2.1 authorization server for the MCP resource at /mcp, per the
  * MCP authorization spec: protected-resource metadata (RFC 9728), authorization
  * server metadata (RFC 8414), dynamic client registration (RFC 7591), the
  * authorization code grant with PKCE S256 only, and rotating refresh tokens.
@@ -14,9 +14,9 @@ export const oauthDb = (): SupabaseClient => serviceClient() as unknown as Supab
  * `token_endpoint_auth_method: none`).
  *
  * An access token (pux_oat_) acts as the user who approved it, but only on
- * /api/v1/mcp: it is resolved by the MCP route, never by requestUser() or
+ * /mcp: it is resolved by the MCP route, never by requestUser() or
  * getCliUser(), so no other API accepts it. `pairux login` CLI tokens
- * (pux_at_, lib/cli-auth.ts) and Supabase sessions keep working on /api/v1/mcp
+ * (pux_at_, lib/cli-auth.ts) and Supabase sessions keep working on /mcp
  * unchanged. Tables: supabase/migrations/*_mcp_oauth.sql (hashes only).
  * Ported from ThreatCrush (#450) via CrawlProof (#449).
  */
@@ -42,13 +42,22 @@ export function siteOrigin(): string {
   );
 }
 
-export const resourceUrl = (origin = siteOrigin()) => `${origin}/api/v1/mcp`;
-export const resourceMetadataUrl = (origin = siteOrigin()) =>
-  `${origin}/.well-known/oauth-protected-resource`;
+export const MCP_PATH = '/mcp';
+/** The address before 2026-12-30. It still answers, as its own resource, for connectors added there. */
+export const LEGACY_MCP_PATH = '/api/v1/mcp';
+type McpPath = typeof MCP_PATH | typeof LEGACY_MCP_PATH;
 
-export function protectedResourceMetadata(origin = siteOrigin()) {
+/** The address a request came in on: a client compares it with `resource`. */
+export const mcpPathOf = (req: Request): McpPath =>
+  new URL(req.url).pathname.startsWith(LEGACY_MCP_PATH) ? LEGACY_MCP_PATH : MCP_PATH;
+
+export const resourceUrl = (origin = siteOrigin(), path: McpPath = MCP_PATH) => `${origin}${path}`;
+export const resourceMetadataUrl = (origin = siteOrigin(), path: McpPath = MCP_PATH) =>
+  `${origin}/.well-known/oauth-protected-resource${path}`;
+
+export function protectedResourceMetadata(origin = siteOrigin(), path: McpPath = MCP_PATH) {
   return {
-    resource: resourceUrl(origin),
+    resource: resourceUrl(origin, path),
     authorization_servers: [origin],
     bearer_methods_supported: ['header'],
     scopes_supported: [SCOPE],
@@ -386,8 +395,10 @@ export async function checkAuthorize(
 function resourceMatches(value: string): boolean {
   try {
     const u = new URL(value);
-    const r = new URL(resourceUrl());
-    return u.origin === r.origin && u.pathname.replace(/\/+$/, '') === r.pathname;
+    const path = u.pathname.replace(/\/+$/, '');
+    return (
+      u.origin === new URL(resourceUrl()).origin && (path === MCP_PATH || path === LEGACY_MCP_PATH)
+    );
   } catch {
     return false;
   }

@@ -98,10 +98,14 @@ const nextConfig: NextConfig = {
   },
 
   // The path-suffixed discovery forms some MCP clients try first
-  // (/.well-known/oauth-protected-resource/api/v1/mcp, RFC 9728 §3.1) answer
+  // (/.well-known/oauth-protected-resource/mcp, RFC 9728 §3.1) answer
   // the same documents as the bare paths (lib/mcp-oauth.ts).
   rewrites() {
     return [
+      {
+        source: '/.well-known/oauth-protected-resource/api/v1/mcp',
+        destination: '/api/oauth/legacy-mcp-resource',
+      },
       {
         source: '/.well-known/oauth-protected-resource/:path*',
         destination: '/.well-known/oauth-protected-resource',

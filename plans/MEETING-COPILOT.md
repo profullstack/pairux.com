@@ -137,7 +137,7 @@ audio: false}` for every participant, so the existing feeder lease and the
   `GET /api/copilot/:id` (report), `POST /api/copilot/:id/follow-ups`,
   `POST /api/copilot/:id/review`, `GET/PUT /api/copilot/settings`,
   `GET /api/copilot/wallet`, `POST /api/billing/copilot-topup`.
-- **MCP**: `POST /api/v1/mcp` (Streamable HTTP, JSON responses) with tools
+- **MCP**: `POST /mcp` (Streamable HTTP, JSON responses) with tools
   `copilot_list`, `copilot_report`, `copilot_ask`, `copilot_recap`, `copilot_follow_ups`.
 - **Web**: Copilot panel on host, session and view pages; `/copilot` history;
   `/copilot/:id` report; settings (mode, keys, wallet) at `/settings/copilot`.

@@ -43,6 +43,7 @@ function isOAuthMachinePath(path: string): boolean {
   return (
     path.startsWith('/.well-known/oauth-') ||
     path.startsWith('/.well-known/openid-configuration') ||
+    path === '/api/oauth/legacy-mcp-resource' ||
     path === '/api/oauth/register' ||
     path === '/api/oauth/token' ||
     path === '/api/oauth/revoke'
@@ -113,7 +114,7 @@ export async function middleware(request: NextRequest) {
   }
 
   // Handle CORS preflight for API routes (desktop app uses file:// origin)
-  if (pathname.startsWith('/api/') && request.method === 'OPTIONS') {
+  if ((pathname.startsWith('/api/') || pathname === '/mcp') && request.method === 'OPTIONS') {
     return new NextResponse(null, {
       status: 204,
       headers: CORS_HEADERS,
@@ -137,7 +138,7 @@ export async function middleware(request: NextRequest) {
   }
 
   // Add CORS headers for API routes
-  if (pathname.startsWith('/api/')) {
+  if (pathname.startsWith('/api/') || pathname === '/mcp') {
     for (const [key, value] of Object.entries(CORS_HEADERS)) {
       response.headers.set(key, value);
     }
